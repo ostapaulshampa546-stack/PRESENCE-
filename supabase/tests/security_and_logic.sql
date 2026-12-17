@@ -195,6 +195,21 @@ exception when raise_exception then
   raise notice 'OK : limite d''abonnement appliquée (%)', sqlerrm;
 end $$;
 
+-- Abonnement résilié : pointage suspendu
+reset role;
+update public.organizations set subscription_status = 'canceled' where id = (select v from ids where k = 'org1');
+set local role authenticated;
+do $$ begin
+  perform public.record_scan((select v from ids where k = 'org1'), 'x', 'qr');
+  raise exception 'ÉCHEC : pointage possible avec abonnement résilié';
+exception when raise_exception then
+  if sqlerrm like 'ÉCHEC%' then raise; end if;
+  raise notice 'OK : pointage suspendu si abonnement résilié';
+end $$;
+reset role;
+update public.organizations set subscription_status = 'active' where id = (select v from ids where k = 'org1');
+set local role authenticated;
+
 -- Journal d'activité
 select pg_temp.check((select count(*) from public.audit_logs where org_id = (select v from ids where k = 'org1')) >= 5, 'journal d''activité alimenté');
 

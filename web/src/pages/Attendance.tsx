@@ -1,0 +1,162 @@
+import { useCallback, useEffect, useMemo, useState } from 'react'
+import { Download, Printer, Lock, ChevronLeft, ChevronRight } from 'lucide-react'
+import { PieChart, Pie, Cell, ResponsiveContainer } from 'recharts'
+import { supabase, errorMessage, type Tables } from '../lib/supabase'
+import { useOrg } from '../context/AuthContext'
+import { Badge, Button, Card, Empty, PageHeader, Spinner, confirmAction, useToast } from '../components/ui'
+import { can, METHOD_LABELS, STATUS_COLORS, STATUS_LABELS, type AttendanceStatus } from '../lib/labels'
+import { addDays, downloadCsv, fmtDate, fmtMinutes, fmtTime, fullName, todayIn } from '../lib/format'
+import { unitOptions, useUnits } from '../lib/hooks'
+
+type Att = Tables<'attendance'>
+type Person = Tables<'people'>
+
+export function AttendancePage() {
+  const { org, role } = useOrg()
+  const toast = useToast()
+  const { units, label } = useUnits(org.id)
+  const today = todayIn(org.timezone)
+  const [day, setDay] = useState(today)
+  const [unit, setUnit] = useState('')
+  const [people, setPeople] = useState<Person[] | null>(null)
+  const [att, setAtt] = useState<Att[]>([])
+  const [closing, setClosing] = useState(false)
+  const editable = can.editAttendance(role)
+
+  const load = useCallback(async () => {
+    let pq = supabase.from('people').select('*').eq('org_id', org.id).eq('active', true).order('last_name').order('first_name')
+    if (unit) pq = pq.eq('unit_id', unit)
+    const [p, a] = await Promise.all([pq, supabase.from('attendance').select('*').eq('org_id', org.id).eq('day', day).order('check_in')])
+    if (p.error || a.error) toast('error', errorMessage(p.error ?? a.error))
+    setPeople(p.data ?? []); setAtt(a.data ?? [])
+  }, [org.id, unit, day, toast])
+
+  useEffect(() => {
+    load()
+    const ch = supabase.channel(`att-${org.id}-${day}`)
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'attendance', filter: `org_id=eq.${org.id}` }, () => load())
+      .subscribe()
+    return () => { supabase.removeChannel(ch) }
+  }, [load, org.id, day])
+
+  const rows = useMemo(() => (people ?? []).map((p) => ({ p, a: att.filter((x) => x.person_id === p.id) })), [people, att])
+  const summary = useMemo(() => {
+    const s = { present: 0, late: 0, absent: 0, excused: 0, leave: 0, none: 0 }
+    for (const r of rows) {
+      const st = r.a[0]?.status
+      if (!st) s.none++; else s[st]++
+    }
+    return s
+  }, [rows])
+  const total = rows.length
+  const rate = total ? Math.round((1000 * (summary.present + summary.late)) / total) / 10 : 0
+
+  async function setStatus(p: Person, a: Att | undefined, status: AttendanceStatus) {
+    const { error } = a
+      ? await supabase.from('attendance').update({ status, note: 'Modifié manuellement', late_minutes: status === 'late' ? a.late_minutes : 0 }).eq('id', a.id)
+      : await supabase.from('attendance').insert({ org_id: org.id, person_id: p.id, day, status, method: 'manual', note: 'Saisie manuelle', check_in: status === 'present' || status === 'late' ? new Date().toISOString() : null })
+    if (error) return toast('error', errorMessage(error))
+    load()
+  }
+
+  async function closeDay() {
+    if (!confirmAction(`Clôturer la journée du ${fmtDate(day)} ? Toutes les personnes sans pointage${unit ? ' de cette unité' : ''} seront enregistrées absentes (ou excusées / en congé si une demande approuvée couvre cette date).`)) return
+    setClosing(true)
+    const { data, error } = await supabase.rpc('close_day', { p_org: org.id, p_day: day, p_unit: unit || undefined })
+    setClosing(false)
+    if (error) return toast('error', errorMessage(error))
+    toast('success', `${data} absence(s) enregistrée(s).`)
+    load()
+  }
+
+  function exportCsv() {
+    downloadCsv(`presences-${day}.csv`, ['N°', 'Nom', 'Matricule', 'Unité', 'Statut', 'Arrivée', 'Départ', 'Retard (min)', 'Départ anticipé (min)', 'Heures sup. (min)', 'Méthode', 'Note'],
+      rows.map(({ p, a }, i) => {
+        const x = a[0]
+        return [i + 1, fullName(p), p.matricule, label(p.unit_id), x ? STATUS_LABELS[x.status] : 'Non pointé', fmtTime(x?.check_in, org.timezone), fmtTime(x?.check_out, org.timezone), x?.late_minutes, x?.early_departure_minutes, x?.overtime_minutes, x?.method ? METHOD_LABELS[x.method] : '', x?.note]
+      }))
+  }
+
+  const pie = [
+    { name: 'Présents', value: summary.present, color: '#10b981' },
+    { name: 'Retards', value: summary.late, color: '#f59e0b' },
+    { name: 'Absents', value: summary.absent + summary.none, color: '#e11d48' },
+    { name: 'Excusés / congés', value: summary.excused + summary.leave, color: '#0ea5e9' },
+  ]
+
+  return (
+    <div>
+      <PageHeader title="Tableau des présences" subtitle={`${unit ? label(unit) : "Toute l'organisation"} — ${fmtDate(day)}`}
+        actions={<>
+          <Button variant="secondary" onClick={exportCsv} disabled={!rows.length}><Download className="h-4 w-4" /> Exporter Excel</Button>
+          <Button variant="secondary" onClick={() => window.print()}><Printer className="h-4 w-4" /> Imprimer / PDF</Button>
+          {can.scan(role) && <Button onClick={closeDay} loading={closing} disabled={day > today}><Lock className="h-4 w-4" /> Clôturer la journée</Button>}
+        </>} />
+      <Card className="no-print mb-4">
+        <div className="flex flex-wrap items-center gap-2">
+          <button onClick={() => setDay(addDays(day, -1))} className="rounded-lg border border-slate-300 p-2" aria-label="Jour précédent"><ChevronLeft className="h-4 w-4" /></button>
+          <input type="date" className="input w-auto" value={day} max={today} onChange={(e) => e.target.value && setDay(e.target.value)} />
+          <button onClick={() => setDay(addDays(day, 1))} disabled={day >= today} className="rounded-lg border border-slate-300 p-2 disabled:opacity-40" aria-label="Jour suivant"><ChevronRight className="h-4 w-4" /></button>
+          <select className="input w-auto min-w-56 flex-1" value={unit} onChange={(e) => setUnit(e.target.value)} aria-label="Unité">
+            <option value="">Toute l'organisation</option>
+            {unitOptions(units).map((u) => <option key={u.id} value={u.id}>{u.label}</option>)}
+          </select>
+        </div>
+      </Card>
+      {!people ? <Spinner /> : rows.length === 0 ? <Empty title="Aucun membre actif dans cette sélection" /> : (
+        <div className="grid gap-4 xl:grid-cols-4">
+          <Card className="overflow-hidden p-0 sm:p-0 xl:col-span-3">
+            <div className="overflow-x-auto">
+              <table className="w-full text-sm">
+                <thead className="bg-slate-50 text-left text-xs uppercase text-slate-500">
+                  <tr><th className="px-3 py-3">N°</th><th className="px-3 py-3">Nom</th><th className="px-3 py-3">Statut</th><th className="px-3 py-3">Arrivée</th><th className="px-3 py-3">Départ</th><th className="hidden px-3 py-3 md:table-cell">Détails</th></tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {rows.map(({ p, a }, i) => {
+                    const x = a[0]
+                    return (
+                      <tr key={p.id}>
+                        <td className="px-3 py-2 text-slate-400">{i + 1}</td>
+                        <td className="px-3 py-2"><div className="font-medium text-navy-900">{fullName(p)}</div><div className="font-mono text-xs text-slate-400">{p.matricule}</div></td>
+                        <td className="px-3 py-2">
+                          {editable ? (
+                            <select className={`rounded-full border-0 px-2 py-1 text-xs font-semibold ${x ? STATUS_COLORS[x.status] : 'bg-slate-100 text-slate-500'}`} value={x?.status ?? ''}
+                              onChange={(e) => e.target.value && setStatus(p, x, e.target.value as AttendanceStatus)} aria-label={`Statut de ${fullName(p)}`}>
+                              {!x && <option value="">Non pointé</option>}
+                              {(Object.keys(STATUS_LABELS) as AttendanceStatus[]).map((s) => <option key={s} value={s}>{STATUS_LABELS[s]}</option>)}
+                            </select>
+                          ) : x ? <Badge className={STATUS_COLORS[x.status]}>{STATUS_LABELS[x.status]}</Badge> : <Badge>Non pointé</Badge>}
+                          {a.length > 1 && <span className="ml-1 text-xs text-slate-400">+{a.length - 1} séance(s)</span>}
+                        </td>
+                        <td className="px-3 py-2">{fmtTime(x?.check_in, org.timezone)}</td>
+                        <td className="px-3 py-2">{fmtTime(x?.check_out, org.timezone)}</td>
+                        <td className="hidden px-3 py-2 text-xs text-slate-500 md:table-cell">
+                          {x?.late_minutes ? `Retard ${fmtMinutes(x.late_minutes)} · ` : ''}
+                          {x?.early_departure_minutes ? `Départ anticipé ${fmtMinutes(x.early_departure_minutes)} · ` : ''}
+                          {x?.overtime_minutes ? `Heures sup. ${fmtMinutes(x.overtime_minutes)} · ` : ''}
+                          {x?.method ? METHOD_LABELS[x.method] : ''}{x?.note ? ` · ${x.note}` : ''}
+                        </td>
+                      </tr>
+                    )
+                  })}
+                </tbody>
+              </table>
+            </div>
+          </Card>
+          <Card>
+            <div className="relative h-44">
+              <ResponsiveContainer>
+                <PieChart><Pie data={pie} dataKey="value" innerRadius={50} outerRadius={70} paddingAngle={2} isAnimationActive={false}>{pie.map((d) => <Cell key={d.name} fill={d.color} />)}</Pie></PieChart>
+              </ResponsiveContainer>
+              <div className="absolute inset-0 flex flex-col items-center justify-center"><span className="text-2xl font-bold text-navy-900">{rate.toLocaleString('fr-FR')} %</span><span className="text-xs text-slate-500">Présence</span></div>
+            </div>
+            <ul className="mt-3 space-y-1 text-sm">
+              {pie.map((d) => <li key={d.name} className="flex justify-between"><span className="flex items-center gap-2"><span className="h-2.5 w-2.5 rounded-full" style={{ background: d.color }} />{d.name}</span><b>{d.value}</b></li>)}
+              {summary.none > 0 && <li className="pt-1 text-xs text-slate-400">dont {summary.none} non pointé(s), journée non clôturée</li>}
+            </ul>
+          </Card>
+        </div>
+      )}
+    </div>
+  )
+}

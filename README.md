@@ -1,1 +1,113 @@
-# PRESENCE-
+# SMART PRESENCE
+
+**Plateforme SaaS de gestion intelligente des présences** pour écoles, universités et entreprises.
+Pointage par carte QR, matricule ou badge, horodaté et protégé contre les doubles pointages, avec
+tableaux de bord en temps réel, justifications, congés, rapports et assistant IA.
+
+![Tableau de bord](docs/screenshots/06-tableau-de-bord.png)
+
+## Fonctionnalités
+
+| Domaine | Ce qui est implémenté |
+|---|---|
+| **Multi-tenant** | Chaque organisation crée son compte et son espace. Isolation stricte par **Row Level Security** PostgreSQL (vérifiée par des tests). |
+| **Types d'organisation** | École (classes, sections, options, cycles), Université (facultés, départements, promotions, cours), Entreprise (départements, services, responsables hiérarchiques). Le vocabulaire de l'interface s'adapte. |
+| **Pointage** | Caméra (QR), lecteur externe, matricule, badge RFID/code-barres (lecteur USB en mode clavier). 1er scan = arrivée, scan suivant = départ. Calcul automatique des **retards**, **départs anticipés** et **heures supplémentaires** selon l'horaire applicable. |
+| **Anti-fraude** | QR code = jeton secret aléatoire (≠ matricule), régénérable en cas de perte. Intervalle anti-double pointage configurable, verrou transactionnel par personne, **journal de toutes les tentatives** (y compris refusées). Le pointage est exécuté côté serveur (fonction SQL), jamais par le navigateur. |
+| **Membres** | Élèves, étudiants, enseignants, professeurs, employés : fiche complète, photo, archivage, recherche, filtres, export Excel (CSV). **Génération des matricules** (ex. `1P-001/26-27`). |
+| **Cartes** | Cartes recto/verso avec photo et QR code, impression en lot ou à l'unité, téléchargement du QR. |
+| **Horaires** | Par unité ou globaux, jours de la semaine, tolérance de retard, salle, enseignant. |
+| **Présences** | Registre journalier par unité, correction manuelle, **clôture de journée** (enregistre les absents ; excusés ou en congé si une demande approuvée couvre la date), export Excel, impression / PDF. |
+| **Justifications & congés** | Dépôt avec pièce justificative (PDF/image), approbation / refus. Une approbation transforme automatiquement les absences en « excusé » / « congé ». |
+| **Tableau de bord** | Effectif, présents, absents, retards, départs anticipés, taux de présence, graphiques sur 7 jours, historique des pointages. **Actualisation en temps réel** (Supabase Realtime) et rafraîchissement périodique de secours. |
+| **Rapports** | Période libre : taux par unité, par jour de semaine, absences répétitives, retards fréquents, recommandations automatiques, export. |
+| **Assistant IA** | Analyse automatique locale (sans service externe) + assistant conversationnel (Claude, via une Edge Function) qui répond en français sur les données de l'organisation, avec la RLS appliquée. |
+| **Rôles** | Super administrateur, administrateur d'établissement, directeur, responsable RH, enseignant, professeur, surveillant, employé, étudiant, élève. Permissions appliquées **dans la base** (RLS + fonctions), l'interface ne fait que masquer. |
+| **Utilisateurs** | Invitations par e-mail : la personne s'inscrit avec cette adresse et reçoit automatiquement son rôle (et sa fiche, pour un élève ou un employé). |
+| **Espace personnel** | L'élève, l'étudiant ou l'employé voit sa carte, son historique et dépose ses demandes. |
+| **Abonnement** | Offres et limite de membres appliquées par la base. Pointage suspendu si l'abonnement est résilié. Gestion par le super administrateur. |
+| **Sécurité / traçabilité** | Journal d'activité automatique (créations, modifications, suppressions, clôtures), sessions Supabase Auth, validation des formulaires côté client **et** contraintes côté base. |
+
+## Architecture
+
+```
+web/                      Application React + TypeScript + Tailwind CSS (Vite)
+  src/pages/              Écrans (tableau de bord, scanner, membres, présences, …)
+  src/context/            Session, organisation courante, rôle
+  src/lib/                Client Supabase typé, libellés/permissions, formatage, analyses
+  e2e/e2e.cjs             Test de bout en bout (Playwright)
+supabase/
+  migrations/             Schéma PostgreSQL, RLS, fonctions métier (pointage, clôture, stats…)
+  functions/ai-assistant/ Edge Function de l'assistant IA (Claude)
+  tests/                  Tests SQL de sécurité et de logique métier
+docs/screenshots/         Captures produites par le test de bout en bout
+```
+
+Principe : **toute règle métier sensible vit dans la base** (`record_scan`, `close_day`,
+`generate_matricules`, `dashboard_stats`, `attendance_insights`…), en `security definer` avec
+vérification explicite du rôle. Le navigateur ne peut ni fabriquer un pointage, ni lire les
+données d'une autre organisation, même en appelant l'API directement.
+
+## Démarrage en local
+
+Prérequis : Node.js 20+, Docker, [Supabase CLI](https://supabase.com/docs/guides/cli).
+
+```bash
+# 1. Base de données, authentification, stockage, temps réel
+supabase start                 # applique automatiquement supabase/migrations
+# 2. Application web
+cd web
+cp .env.example .env.local     # renseigner l'URL et la clé publique affichées par `supabase start`
+npm install
+npm run dev                    # http://127.0.0.1:5173
+```
+
+Créez un compte, puis enregistrez votre établissement : vous en devenez administrateur.
+
+**Super administrateur de la plateforme** (accès à toutes les organisations et aux abonnements) :
+
+```sql
+insert into public.platform_admins (user_id)
+select id from auth.users where email = 'votre-email@exemple.com';
+```
+
+## Assistant IA
+
+L'analyse automatique fonctionne sans configuration. Pour l'assistant conversationnel :
+
+```bash
+supabase secrets set ANTHROPIC_API_KEY=...     # clé API Anthropic (console.anthropic.com)
+supabase functions deploy ai-assistant
+```
+
+Sans clé, l'interface affiche un message clair et l'analyse automatique reste disponible.
+
+## Tests
+
+```bash
+# Sécurité (isolation multi-tenant, rôles) et logique de pointage — 46 vérifications
+psql "postgresql://postgres:postgres@127.0.0.1:54322/postgres" -v ON_ERROR_STOP=1 -f supabase/tests/security_and_logic.sql
+
+# Parcours complet dans un vrai navigateur — 24 étapes (nécessite `supabase start` et `npm run dev`)
+node web/e2e/e2e.cjs
+
+# Typage + build de production
+cd web && npm run build
+```
+
+## Mise en production
+
+1. Créez un projet sur [supabase.com](https://supabase.com), puis `supabase link --project-ref <ref>` et `supabase db push`.
+2. Dans *Authentication → URL Configuration*, définissez l'URL du site (et activez la confirmation des e-mails, avec un fournisseur SMTP).
+3. Déployez `web/` sur Vercel, Netlify ou tout hébergement statique (`npm run build` → `dist/`), avec `VITE_SUPABASE_URL` et `VITE_SUPABASE_ANON_KEY`. Configurez la réécriture de toutes les routes vers `index.html`.
+4. La caméra du scanner nécessite **HTTPS** (fourni par ces hébergeurs).
+5. Activez les sauvegardes (Point-in-Time Recovery) selon votre offre Supabase.
+
+## Limites actuelles (prochaines étapes)
+
+- **Paiement en ligne** des abonnements non intégré : le changement d'offre est fait par le super administrateur.
+- **Envoi des e-mails d'invitation** : l'invitation est enregistrée ; il faut communiquer le lien d'inscription à la personne (pas encore d'e-mail automatique).
+- **Double authentification (2FA)** : non activée dans l'interface (Supabase Auth la prend en charge, à brancher).
+- **Export Excel** au format CSV (s'ouvre dans Excel) ; export PDF via l'impression du navigateur.
+- **Assistant IA** : les cas d'erreur ont été testés (clé absente, clé invalide, accès à une autre organisation) ; une réponse complète n'a pas pu être testée ici faute de clé API.
+- **Mode hors-ligne** du scanner (file d'attente des pointages sans réseau) : non implémenté.

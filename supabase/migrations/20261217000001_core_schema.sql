@@ -583,6 +583,9 @@ begin
   if p_method not in ('qr', 'matricule', 'badge') then raise exception 'Méthode invalide'; end if;
 
   select * into v_org from public.organizations where id = p_org;
+  if v_org.subscription_status = 'canceled' then
+    raise exception 'Abonnement résilié : le pointage est suspendu. Contactez SMART PRESENCE.' using errcode = 'P0001';
+  end if;
 
   -- Les QR codes portent le préfixe SP1: suivi du jeton secret (non devinable)
   if p_method = 'qr' then
