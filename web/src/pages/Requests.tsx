@@ -44,9 +44,12 @@ export function RequestsPage() {
   }
 
   async function openDoc(path: string) {
+    // Fenêtre ouverte immédiatement (pendant le clic) pour ne pas être bloquée par les navigateurs mobiles
+    const win = window.open('', '_blank')
     const url = await mediaUrl(path)
-    if (url) window.open(url, '_blank', 'noopener')
-    else toast('error', 'Document inaccessible.')
+    if (url && win) { win.opener = null; win.location.href = url }
+    else if (url) window.location.href = url
+    else { win?.close(); toast('error', 'Document inaccessible.') }
   }
 
   const canCreate = can.viewOrgData(role) || !!myPerson

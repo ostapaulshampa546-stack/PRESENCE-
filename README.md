@@ -36,6 +36,7 @@ web/                      Application React + TypeScript + Tailwind CSS (Vite)
   src/context/            Session, organisation courante, rôle
   src/lib/                Client Supabase typé, libellés/permissions, formatage, analyses
   e2e/e2e.cjs             Test de bout en bout (Playwright)
+  e2e/e2e-extended.cjs    Test de bout en bout étendu (modules, cas limites)
 supabase/
   migrations/             Schéma PostgreSQL, RLS, fonctions métier (pointage, clôture, stats…)
   functions/ai-assistant/ Edge Function de l'assistant IA (Claude)
@@ -90,6 +91,12 @@ psql "postgresql://postgres:postgres@127.0.0.1:54322/postgres" -v ON_ERROR_STOP=
 
 # Parcours complet dans un vrai navigateur — 24 étapes (nécessite `supabase start` et `npm run dev`)
 node web/e2e/e2e.cjs
+
+# Parcours étendu — 21 étapes : structure, horaires, édition/archivage/suppression de membres,
+# exports CSV, carte perdue (QR régénéré), badge, 10 scans simultanés, temps réel,
+# correction manuelle, impression, justificatif PDF + refus, mot de passe oublié (e-mail lu
+# dans Mailpit, http://127.0.0.1:54324), multi-organisation, super admin, université, entreprise
+node web/e2e/e2e-extended.cjs
 
 # Typage + build de production
 cd web && npm run build

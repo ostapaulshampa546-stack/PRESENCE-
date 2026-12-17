@@ -48,8 +48,12 @@ export function downloadCsv(filename: string, headers: string[], rows: (string |
   const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' })
   const a = document.createElement('a')
   a.href = URL.createObjectURL(blob)
-  a.download = filename
+  // Nom de fichier sûr (certains navigateurs ignorent les caractères spéciaux)
+  a.download = filename.normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^\w.-]+/g, '_')
+  a.style.display = 'none'
+  document.body.appendChild(a)
   a.click()
+  a.remove()
   setTimeout(() => URL.revokeObjectURL(a.href), 1000)
 }
 
