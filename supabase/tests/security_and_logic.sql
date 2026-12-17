@@ -1,0 +1,220 @@
+-- =====================================================================
+-- Tests SMART PRESENCE : isolation multi-tenant (RLS) et logique de pointage.
+-- Exécution : psql "$DB_URL" -v ON_ERROR_STOP=1 -f supabase/tests/security_and_logic.sql
+-- Tout est exécuté dans une transaction annulée à la fin (aucune donnée laissée).
+-- =====================================================================
+begin;
+
+create function pg_temp.as_user(p_uid uuid) returns void language plpgsql as $$
+begin
+  perform set_config('request.jwt.claims', json_build_object('sub', p_uid, 'role', 'authenticated')::text, true);
+  perform set_config('request.jwt.claim.sub', p_uid::text, true);
+end $$;
+
+create function pg_temp.check(p_cond boolean, p_msg text) returns void language plpgsql as $$
+begin
+  if p_cond is not true then raise exception 'ÉCHEC : %', p_msg; end if;
+  raise notice 'OK : %', p_msg;
+end $$;
+
+-- Utilisateurs de test
+insert into auth.users (id, email, raw_user_meta_data, aud, role) values
+  ('00000000-0000-0000-0000-0000000000a1', 'admin1@test.cd', '{"full_name":"Admin Un"}', 'authenticated', 'authenticated'),
+  ('00000000-0000-0000-0000-0000000000b1', 'admin2@test.cd', '{"full_name":"Admin Deux"}', 'authenticated', 'authenticated'),
+  ('00000000-0000-0000-0000-0000000000c1', 'prof@test.cd', '{"full_name":"Prof"}', 'authenticated', 'authenticated'),
+  ('00000000-0000-0000-0000-0000000000d1', 'eleve@test.cd', '{"full_name":"Eleve"}', 'authenticated', 'authenticated');
+
+select pg_temp.check((select count(*) from public.profiles where email like '%@test.cd') = 4, 'profils créés automatiquement à l''inscription');
+
+grant execute on function pg_temp.as_user(uuid), pg_temp.check(boolean, text) to authenticated, anon;
+set local role authenticated;
+
+-- ---------------- Organisations
+select pg_temp.as_user('00000000-0000-0000-0000-0000000000a1');
+create temp table ids (k text primary key, v uuid);
+insert into ids values ('org1', public.create_organization('École Sainte Marie', 'school', 'Kinshasa, RDC', '+243971234567'));
+select pg_temp.check((select role from public.memberships where org_id = (select v from ids where k = 'org1') and user_id = auth.uid()) = 'org_admin', 'le créateur devient administrateur');
+
+-- Réglage du fuseau sur UTC pour un test déterministe des retards
+update public.organizations set timezone = 'UTC', late_tolerance_minutes = 10, min_scan_interval_minutes = 5 where id = (select v from ids where k = 'org1');
+
+insert into public.units (org_id, kind, name, code) select v, 'class', '1ère Primaire A', '1P' from ids where k = 'org1' returning id;
+insert into ids select 'unit1', id from public.units where name = '1ère Primaire A';
+
+insert into public.people (org_id, kind, last_name, middle_name, first_name, unit_id)
+select (select v from ids where k = 'org1'), 'pupil', n.l, n.m, n.f, (select v from ids where k = 'unit1')
+from (values ('Kabila', 'Tshibanda', 'Grâce'), ('Luhata', null, 'Daniel'), ('Mbuyi', null, 'Esther')) n(l, m, f);
+insert into ids select 'p_kabila', id from public.people where last_name = 'Kabila';
+insert into ids select 'p_luhata', id from public.people where last_name = 'Luhata';
+insert into ids select 'p_mbuyi', id from public.people where last_name = 'Mbuyi';
+
+-- Horaire couvrant toute la journée, débutant il y a 30 minutes -> un scan maintenant = retard de ~30 min
+insert into public.schedules (org_id, unit_id, name, weekdays, start_time, end_time)
+select (select v from ids where k = 'org1'), (select v from ids where k = 'unit1'), 'Cours du jour', '{1,2,3,4,5,6,7}',
+  greatest((now() at time zone 'UTC')::time - interval '30 minutes', time '00:00'),
+  least((now() at time zone 'UTC')::time + interval '3 hours', time '23:59');
+
+-- Génération des matricules
+select pg_temp.check(public.generate_matricules((select v from ids where k = 'org1')) = 3, '3 matricules générés');
+select pg_temp.check((select matricule from public.people where id = (select v from ids where k = 'p_kabila')) ~ '^1P-001/\d\d-\d\d$',
+  'format de matricule 1P-001/AA-AA : ' || (select matricule from public.people where id = (select v from ids where k = 'p_kabila')));
+
+-- ---------------- Pointage
+select pg_temp.check(
+  (public.record_scan((select v from ids where k = 'org1'), 'SP1:' || (select qr_token from public.people where last_name = 'Kabila'), 'qr')) ->> 'result' = 'check_in',
+  'scan QR : arrivée enregistrée');
+select pg_temp.check((select status from public.attendance where person_id = (select v from ids where k = 'p_kabila')) = 'late'
+  and (select late_minutes from public.attendance where person_id = (select v from ids where k = 'p_kabila')) >= 25,
+  'retard détecté et calculé');
+select pg_temp.check(
+  (public.record_scan((select v from ids where k = 'org1'), 'SP1:' || (select qr_token from public.people where last_name = 'Kabila'), 'qr')) ->> 'result' = 'duplicate',
+  'double pointage immédiat refusé');
+select pg_temp.check(
+  (public.record_scan((select v from ids where k = 'org1'), 'SP1:faux-jeton', 'qr')) ->> 'result' = 'unknown',
+  'QR inconnu rejeté');
+select pg_temp.check(
+  (public.record_scan((select v from ids where k = 'org1'), lower((select matricule from public.people where last_name = 'Luhata')), 'matricule')) ->> 'result' = 'check_in',
+  'pointage par matricule (insensible à la casse)');
+select pg_temp.check((select count(*) from public.scan_events where org_id = (select v from ids where k = 'org1')) = 4, 'chaque tentative est journalisée');
+
+-- Simule un scan d'arrivée il y a 10 minutes -> le scan suivant est un départ
+reset role;
+update public.attendance set check_in = now() - interval '10 minutes' where person_id = (select v from ids where k = 'p_kabila');
+set local role authenticated;
+select pg_temp.as_user('00000000-0000-0000-0000-0000000000a1');
+select pg_temp.check(
+  (public.record_scan((select v from ids where k = 'org1'), (select qr_token from public.people where last_name = 'Kabila'), 'qr')) ->> 'result' = 'check_out',
+  'second scan après l''intervalle minimal = départ');
+select pg_temp.check((select early_departure_minutes from public.attendance where person_id = (select v from ids where k = 'p_kabila')) > 0, 'départ anticipé calculé');
+select pg_temp.check(
+  (public.record_scan((select v from ids where k = 'org1'), (select qr_token from public.people where last_name = 'Kabila'), 'qr')) ->> 'result' = 'already_completed',
+  'troisième scan refusé (journée complète)');
+
+-- Le jeton QR ne peut pas être modifié directement
+do $$ begin
+  update public.people set qr_token = 'abc' where last_name = 'Kabila';
+  raise exception 'ÉCHEC : qr_token modifiable';
+exception when insufficient_privilege then raise notice 'OK : qr_token non modifiable directement';
+end $$;
+
+-- ---------------- Demandes / clôture de journée
+insert into public.absence_requests (org_id, person_id, kind, date_from, date_to, reason, submitted_by)
+select (select v from ids where k = 'org1'), (select v from ids where k = 'p_mbuyi'), 'justification',
+  (now() at time zone 'UTC')::date, (now() at time zone 'UTC')::date, 'Rendez-vous médical', auth.uid();
+update public.absence_requests set status = 'approved', reviewed_by = auth.uid(), reviewed_at = now() where person_id = (select v from ids where k = 'p_mbuyi');
+select pg_temp.check(public.close_day((select v from ids where k = 'org1'), (now() at time zone 'UTC')::date) = 1, 'clôture : 1 personne sans pointage traitée');
+select pg_temp.check((select status from public.attendance where person_id = (select v from ids where k = 'p_mbuyi')) = 'excused', 'absence justifiée approuvée => excusé');
+
+select pg_temp.check((public.dashboard_stats((select v from ids where k = 'org1')) ->> 'present')::int = 2
+  and (public.dashboard_stats((select v from ids where k = 'org1')) ->> 'late')::int = 2
+  and (public.dashboard_stats((select v from ids where k = 'org1')) ->> 'early_departures')::int = 1, 'statistiques du tableau de bord');
+select pg_temp.check(jsonb_array_length(public.attendance_insights((select v from ids where k = 'org1'), current_date - 30, current_date + 1, 1, 1) -> 'frequent_lates') = 2, 'analyse : retards fréquents');
+
+-- Invitations : un enseignant et un élève lié à sa fiche
+insert into public.invitations (org_id, email, role) select v, 'prof@test.cd', 'teacher' from ids where k = 'org1';
+insert into public.invitations (org_id, email, role, person_id) select v, 'ELEVE@test.cd', 'pupil', (select v from ids where k = 'p_kabila') from ids where k = 'org1';
+
+-- ---------------- Organisation 2 : isolation
+select pg_temp.as_user('00000000-0000-0000-0000-0000000000b1');
+insert into ids values ('org2', public.create_organization('Entreprise Congo SA', 'company'));
+select pg_temp.check((select count(*) from public.organizations) = 1, 'org2 ne voit que sa propre organisation');
+select pg_temp.check((select count(*) from public.people) = 0, 'org2 ne voit aucune personne de org1');
+select pg_temp.check((select count(*) from public.attendance) = 0, 'org2 ne voit aucune présence de org1');
+select pg_temp.check((select count(*) from public.scan_events) = 0, 'org2 ne voit aucun scan de org1');
+select pg_temp.check((select count(*) from public.audit_logs where org_id = (select v from ids where k = 'org1')) = 0, 'org2 ne voit pas le journal de org1');
+do $$ begin
+  insert into public.people (org_id, kind, last_name, first_name) values ((select v from ids where k = 'org1'), 'employee', 'Intrus', 'X');
+  raise exception 'ÉCHEC : insertion inter-organisation possible';
+exception when insufficient_privilege then raise notice 'OK : insertion dans org1 refusée à org2';
+end $$;
+do $$ begin
+  perform public.record_scan((select v from ids where k = 'org1'), 'x', 'qr');
+  raise exception 'ÉCHEC : scan inter-organisation possible';
+exception when insufficient_privilege then raise notice 'OK : scan pour org1 refusé à org2';
+end $$;
+do $$ begin
+  perform public.dashboard_stats((select v from ids where k = 'org1'));
+  raise exception 'ÉCHEC : stats inter-organisation';
+exception when insufficient_privilege then raise notice 'OK : statistiques de org1 refusées à org2';
+end $$;
+update public.organizations set name = 'Piraté' where id = (select v from ids where k = 'org1');
+select pg_temp.check(true, 'mise à jour inter-organisation sans effet (vérifiée plus bas)');
+
+-- ---------------- Enseignant (invitation acceptée)
+select pg_temp.as_user('00000000-0000-0000-0000-0000000000c1');
+select pg_temp.check(public.accept_invitations() = 1, 'invitation de l''enseignant acceptée');
+select pg_temp.check((select count(*) from public.people) = 3, 'l''enseignant voit les élèves de son école');
+do $$ begin
+  insert into public.people (org_id, kind, last_name, first_name) values ((select v from ids where k = 'org1'), 'pupil', 'Nouveau', 'X');
+  raise exception 'ÉCHEC : enseignant peut créer des élèves';
+exception when insufficient_privilege then raise notice 'OK : l''enseignant ne peut pas créer de fiche';
+end $$;
+select pg_temp.check((public.record_scan((select v from ids where k = 'org1'), 'inconnu', 'badge')) ->> 'result' = 'unknown', 'l''enseignant peut pointer');
+
+-- ---------------- Élève (lié à sa fiche)
+select pg_temp.as_user('00000000-0000-0000-0000-0000000000d1');
+select pg_temp.check(public.accept_invitations() = 1, 'invitation de l''élève acceptée (e-mail insensible à la casse)');
+select pg_temp.check((select count(*) from public.people) = 1, 'l''élève ne voit que sa propre fiche');
+select pg_temp.check((select count(*) from public.attendance) = 1, 'l''élève ne voit que ses présences');
+select pg_temp.check((select count(*) from public.memberships) = 1, 'l''élève ne voit que sa propre appartenance');
+do $$ begin
+  perform public.record_scan((select v from ids where k = 'org1'), 'x', 'qr');
+  raise exception 'ÉCHEC : élève peut pointer';
+exception when insufficient_privilege then raise notice 'OK : l''élève ne peut pas pointer';
+end $$;
+do $$ begin
+  perform public.dashboard_stats((select v from ids where k = 'org1'));
+  raise exception 'ÉCHEC : élève voit les statistiques';
+exception when insufficient_privilege then raise notice 'OK : statistiques refusées à l''élève';
+end $$;
+update public.attendance set status = 'present';
+reset role;
+select pg_temp.check((select status from public.attendance where person_id = (select v from ids where k = 'p_kabila')) = 'late', 'l''élève ne peut pas modifier sa présence');
+select pg_temp.check((select name from public.organizations where id = (select v from ids where k = 'org1')) = 'École Sainte Marie', 'org2 n''a pas pu renommer org1');
+set local role authenticated;
+-- L'élève peut déposer une justification pour lui-même, pas pour un autre
+insert into public.absence_requests (org_id, person_id, kind, date_from, date_to, reason, submitted_by)
+select (select v from ids where k = 'org1'), (select v from ids where k = 'p_kabila'), 'justification', current_date, current_date, 'Malade', auth.uid();
+do $$ begin
+  insert into public.absence_requests (org_id, person_id, kind, date_from, date_to, reason, submitted_by)
+  select (select v from ids where k = 'org1'), (select v from ids where k = 'p_luhata'), 'justification', current_date, current_date, 'Faux', auth.uid();
+  raise exception 'ÉCHEC : justification pour autrui';
+exception when insufficient_privilege then raise notice 'OK : justification pour un autre élève refusée';
+end $$;
+
+-- ---------------- Limite d'abonnement
+reset role;
+update public.organizations set member_limit = 3 where id = (select v from ids where k = 'org1');
+set local role authenticated;
+select pg_temp.as_user('00000000-0000-0000-0000-0000000000a1');
+do $$ begin
+  insert into public.people (org_id, kind, last_name, first_name) values ((select v from ids where k = 'org1'), 'pupil', 'Ntumba', 'Kevin');
+  raise exception 'ÉCHEC : limite d''abonnement ignorée';
+exception when raise_exception then
+  if sqlerrm like 'ÉCHEC%' then raise; end if;
+  raise notice 'OK : limite d''abonnement appliquée (%)', sqlerrm;
+end $$;
+
+-- Journal d'activité
+select pg_temp.check((select count(*) from public.audit_logs where org_id = (select v from ids where k = 'org1')) >= 5, 'journal d''activité alimenté');
+
+-- Super admin
+do $$ begin
+  perform public.platform_overview();
+  raise exception 'ÉCHEC : vue plateforme accessible';
+exception when insufficient_privilege then raise notice 'OK : vue plateforme réservée au super administrateur';
+end $$;
+reset role;
+insert into public.platform_admins values ('00000000-0000-0000-0000-0000000000a1');
+set local role authenticated;
+select pg_temp.check(jsonb_array_length(public.platform_overview()) >= 2, 'le super administrateur voit toutes les organisations');
+
+-- Anonyme : aucun accès
+reset role;
+select set_config('request.jwt.claims', '{"role":"anon"}', true), set_config('request.jwt.claim.sub', '', true);
+set local role anon;
+select pg_temp.check((select count(*) from public.people) = 0, 'anonyme : aucune donnée');
+reset role;
+
+rollback;
+\echo '=== TOUS LES TESTS SONT PASSÉS ==='
