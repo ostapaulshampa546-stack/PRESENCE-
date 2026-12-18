@@ -1,3 +1,4 @@
+import { placeLabel } from '../lib/rdc'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
 import { ArrowLeft, ChevronLeft, ChevronRight, IdCard, Download, ClipboardList, MessageCircle, Copy, RefreshCw, ExternalLink } from 'lucide-react'
@@ -90,6 +91,7 @@ export function PersonPage() {
           <div className="min-w-0 flex-1">
             <h1 className="text-2xl font-bold text-navy-900">{name}</h1>
             <p className="text-sm text-slate-500">{KIND_LABELS[person.kind]} · {label(person.unit_id)}{person.matricule ? <> · <span className="font-mono">{person.matricule}</span></> : ''}</p>
+            {(person.province || person.city || person.address) && <p className="text-xs text-slate-500" data-testid="person-home">Domicile : {[person.address, placeLabel(person)].filter(Boolean).join(' — ')}</p>}
             {!person.active && <Badge className="mt-1 bg-slate-200 text-slate-600">Archivé</Badge>}
           </div>
           <div className="text-right" aria-label="Aujourd'hui">

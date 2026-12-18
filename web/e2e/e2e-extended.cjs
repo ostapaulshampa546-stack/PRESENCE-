@@ -178,6 +178,10 @@ const kinshasaNow = (offsetMin = 0) => sql(`select to_char((now() at time zone '
   await modal(page).getByRole('button', { name: 'Enregistrer' }).click()
   await modal(page).getByText('E-mail invalide').waitFor()
   await modal(page).getByLabel(/^E-mail/).fill('ruth@parents.test')
+  // Domicile : province de la RDC, ville proposée (chef-lieu), adresse
+  await modal(page).getByLabel('Province (domicile)').selectOption('Kasaï-Oriental')
+  assert(await modal(page).getByLabel('Ville / localité (domicile)').inputValue() === 'Mbuji-Mayi', 'chef-lieu non proposé pour l\'élève')
+  await modal(page).getByLabel(/^Adresse/).fill('Q. Bonzola, av. Kalala 7')
   await modal(page).getByRole('button', { name: 'Enregistrer' }).click()
   await modal(page).waitFor({ state: 'detached' })
   await page.getByText('Kasongo Ruth-Esther').waitFor()
@@ -227,7 +231,17 @@ const kinshasaNow = (offsetMin = 0) => sql(`select to_char((now() at time zone '
   assert(lines[0].startsWith('N°;Nom;Postnom;Prénom'), 'en-tête CSV inattendu : ' + lines[0])
   assert(lines.length === 4 && csv.includes('Kasongo;;Ruth-Esther') && csv.includes('3ème Primaire A'), 'contenu CSV inattendu')
   assert(/^membres-.+\.csv$/.test(dl.suggestedFilename()), 'nom de fichier inattendu : ' + dl.suggestedFilename())
-  ok(`export Excel des membres : ${dl.suggestedFilename()} (${lines.length - 1} lignes, accents et séparateur « ; » corrects)`)
+  assert(lines[0].includes('Unité;Province;Ville / commune;Adresse') && csv.includes('Kasaï-Oriental;Mbuji-Mayi;Q. Bonzola, av. Kalala 7'), 'domicile absent de l\'export')
+  assert(sql(`select province || '|' || city || '|' || address from people where org_id='${orgId}' and last_name='Kasongo'`) === 'Kasaï-Oriental|Mbuji-Mayi|Q. Bonzola, av. Kalala 7', 'domicile non enregistré')
+  await page.locator('tr', { hasText: 'Kasongo Ruth-Esther' }).getByTestId('person-place').getByText('Mbuji-Mayi, Kasaï-Oriental').waitFor()
+  await page.getByLabel('Province de domicile').selectOption('Kasaï-Oriental')
+  assert(await page.locator('tbody tr').count() === 1, 'filtre par province incorrect')
+  await page.getByLabel('Province de domicile').selectOption('')
+  await page.getByRole('link', { name: 'Kasongo Ruth-Esther' }).click()
+  await page.getByTestId('person-home').getByText('Domicile : Q. Bonzola, av. Kalala 7 — Mbuji-Mayi, Kasaï-Oriental').waitFor()
+  await page.goto(BASE + '/people')
+  await page.getByText('Kasongo Ruth-Esther').waitFor()
+  ok(`export Excel des membres : ${dl.suggestedFilename()} (${lines.length - 1} lignes, accents et séparateur « ; » corrects) ; domicile (province, ville, adresse) affiché, filtrable et exporté`)
 
   // =====================================================================
   // 5. Scan avec horaire + régénération du QR (carte perdue)
@@ -693,7 +707,7 @@ const kinshasaNow = (offsetMin = 0) => sql(`select to_char((now() at time zone '
   await page.reload()
   await page.getByRole('link', { name: 'Super administration' }).click()
   // Tarif et instructions de paiement (paiement direct, sans agrégateur)
-  assert(await page.getByLabel('Prix mensuel').inputValue() === '50', 'prix par défaut différent de 50')
+  assert(await page.getByLabel('Prix mensuel').inputValue() === '30', 'prix par défaut différent de 30')
   await page.getByLabel('Instructions de paiement montrées aux clients').fill('Paiement au bureau SMART PRESENCE (test E2E)')
   await page.locator('form', { hasText: 'Prix mensuel' }).getByRole('button', { name: 'Enregistrer' }).click()
   await page.getByText('Tarif et instructions de paiement enregistrés').waitFor()
@@ -704,7 +718,7 @@ const kinshasaNow = (offsetMin = 0) => sql(`select to_char((now() at time zone '
   await row.getByRole('button', { name: 'Enregistrer un paiement' }).click()
   let pm = modal(page)
   await pm.getByLabel('Durée payée').selectOption('3')
-  assert(await pm.getByLabel('Montant reçu (USD)').inputValue() === '150', 'montant non calculé (3 x 50)')
+  assert(await pm.getByLabel('Montant reçu (USD)').inputValue() === '90', 'montant non calculé (3 x 30)')
   await pm.getByLabel('Moyen de paiement').selectOption({ label: 'Mobile Money' })
   await pm.getByLabel('Référence (n° de transaction, reçu…)').fill('MP-E2E-001')
   await pm.getByRole('button', { name: 'Enregistrer le paiement' }).click()
@@ -738,10 +752,10 @@ const kinshasaNow = (offsetMin = 0) => sql(`select to_char((now() at time zone '
   // Côté client : statut, date de fin, instructions et reçus
   await page.goto(BASE + '/settings')
   const card = page.getByTestId('subscription-card')
-  await card.getByText('50 $ / mois').waitFor()
+  await card.getByText('30 $ / mois').waitFor()
   await card.getByTestId('subscription-status').getByText('Actif').waitFor()
   await card.getByTestId('payment-instructions').getByText('Paiement au bureau SMART PRESENCE (test E2E)').waitFor()
-  await card.getByTestId('payments-list').getByText('150 $').waitFor()
+  await card.getByTestId('payments-list').getByText('90 $').waitFor()
   await card.getByTestId('payments-list').getByText('Mobile Money', { exact: false }).first().waitFor()
   await page.screenshot({ path: path.join(SHOTS, 'abonnement-client.png'), fullPage: true })
   // Rappel avant échéance puis expiration
@@ -754,7 +768,7 @@ const kinshasaNow = (offsetMin = 0) => sql(`select to_char((now() at time zone '
   await card.getByTestId('subscription-status').getByText('Paiement en retard').waitFor()
   assert(sql(`select subscription_status from organizations where id='${orgId}'`) === 'past_due', 'statut non passé en retard')
   sql(`update organizations set paid_until = '${until3}', subscription_status = 'active' where id='${orgId}'`)
-  ok('abonnement 50 $/mois payé directement : paiement Mobile Money de 3 mois, annulation d\'une saisie, reçus et instructions côté client, rappel et expiration')
+  ok('abonnement 30 $/mois payé directement : paiement Mobile Money de 3 mois, annulation d\'une saisie, reçus et instructions côté client, rappel et expiration')
 
   // =====================================================================
   // 13. Université : facultés, départements, promotions, cours, présence au cours

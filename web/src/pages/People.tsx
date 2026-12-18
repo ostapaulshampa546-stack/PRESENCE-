@@ -6,6 +6,8 @@ import { useOrg } from '../context/AuthContext'
 import { Alert, Avatar, Badge, Button, Card, Empty, Field, Modal, PageHeader, Spinner, confirmAction, useToast } from '../components/ui'
 import { can, KIND_LABELS, KINDS_BY_ORG, VOCAB, type PersonKind } from '../lib/labels'
 import { downloadCsv, fullName } from '../lib/format'
+import { LocationFields } from '../components/LocationFields'
+import { RDC_PROVINCES, placeLabel } from '../lib/rdc'
 import { unitOptions, useUnits } from '../lib/hooks'
 
 type Person = Tables<'people'>
@@ -18,6 +20,7 @@ export function PeoplePage() {
   const [q, setQ] = useState('')
   const [unit, setUnit] = useState('')
   const [kind, setKind] = useState('')
+  const [province, setProvince] = useState('')
   const [showArchived, setShowArchived] = useState(false)
   const [editing, setEditing] = useState<Person | 'new' | null>(null)
   const [genBusy, setGenBusy] = useState(false)
@@ -35,9 +38,9 @@ export function PeoplePage() {
     const term = q.trim().toLowerCase()
     return (people ?? []).filter((p) =>
       (showArchived ? !p.active : p.active) &&
-      (!unit || p.unit_id === unit) && (!kind || p.kind === kind) &&
-      (!term || `${fullName(p)} ${p.matricule ?? ''} ${p.badge_code ?? ''} ${p.email ?? ''}`.toLowerCase().includes(term)))
-  }, [people, q, unit, kind, showArchived])
+      (!unit || p.unit_id === unit) && (!kind || p.kind === kind) && (!province || (province === '-' ? !p.province : p.province === province)) &&
+      (!term || `${fullName(p)} ${p.matricule ?? ''} ${p.badge_code ?? ''} ${p.email ?? ''} ${p.city ?? ''}`.toLowerCase().includes(term)))
+  }, [people, q, unit, kind, province, showArchived])
 
   async function generate() {
     setGenBusy(true)
@@ -49,8 +52,8 @@ export function PeoplePage() {
   }
 
   function exportCsv() {
-    downloadCsv(`membres-${org.name}.csv`, ['N°', 'Nom', 'Postnom', 'Prénom', 'Type', 'Matricule', 'Badge', 'Unité', 'Téléphone', 'E-mail', 'Statut'],
-      filtered.map((p, i) => [i + 1, p.last_name, p.middle_name, p.first_name, KIND_LABELS[p.kind], p.matricule, p.badge_code, label(p.unit_id), p.phone, p.email, p.active ? 'Actif' : 'Archivé']))
+    downloadCsv(`membres-${org.name}.csv`, ['N°', 'Nom', 'Postnom', 'Prénom', 'Type', 'Matricule', 'Badge', 'Unité', 'Province', 'Ville / commune', 'Adresse', 'Téléphone', 'E-mail', 'Statut'],
+      filtered.map((p, i) => [i + 1, p.last_name, p.middle_name, p.first_name, KIND_LABELS[p.kind], p.matricule, p.badge_code, label(p.unit_id), p.province, p.city, p.address, p.phone, p.email, p.active ? 'Actif' : 'Archivé']))
   }
 
   async function toggleActive(p: Person) {
@@ -83,14 +86,19 @@ export function PeoplePage() {
         }
       />
       <Card className="mb-4">
-        <div className="grid gap-3 md:grid-cols-4">
+        <div className="grid gap-3 md:grid-cols-5">
           <div className="relative md:col-span-2">
             <Search className="pointer-events-none absolute top-2.5 left-3 h-4 w-4 text-slate-400" />
-            <input className="input pl-9" placeholder="Rechercher (nom, matricule, badge, e-mail)" value={q} onChange={(e) => setQ(e.target.value)} />
+            <input className="input pl-9" placeholder="Rechercher (nom, matricule, badge, e-mail, ville)" value={q} onChange={(e) => setQ(e.target.value)} />
           </div>
           <select className="input" value={unit} onChange={(e) => setUnit(e.target.value)} aria-label="Unité">
             <option value="">Toutes les unités</option>
             {unitOptions(units).map((u) => <option key={u.id} value={u.id}>{u.label}</option>)}
+          </select>
+          <select className="input" value={province} onChange={(e) => setProvince(e.target.value)} aria-label="Province de domicile">
+            <option value="">Toutes les provinces</option>
+            {RDC_PROVINCES.map((x) => <option key={x.name} value={x.name}>{x.name}</option>)}
+            <option value="-">Province non renseignée</option>
           </select>
           <div className="flex gap-2">
             <select className="input" value={kind} onChange={(e) => setKind(e.target.value)} aria-label="Type">
@@ -120,7 +128,7 @@ export function PeoplePage() {
                     <td className="px-4 py-2">
                       <div className="flex items-center gap-3">
                         <Avatar path={p.photo_path} name={fullName(p)} size={36} />
-                        <div><Link to={`/people/${p.id}`} className="font-medium text-navy-900 hover:text-electric-600 hover:underline" title="Fiche de présence">{fullName(p)}</Link>{p.job_title && <div className="text-xs text-slate-500">{p.job_title}</div>}</div>
+                        <div><Link to={`/people/${p.id}`} className="font-medium text-navy-900 hover:text-electric-600 hover:underline" title="Fiche de présence">{fullName(p)}</Link>{p.job_title && <div className="text-xs text-slate-500">{p.job_title}</div>}{placeLabel(p) && <div className="text-xs text-slate-500" data-testid="person-place">{placeLabel(p)}</div>}</div>
                       </div>
                     </td>
                     <td className="px-4 py-2 font-mono text-xs">{p.matricule ?? <span className="text-slate-400">—</span>}</td>
@@ -162,6 +170,8 @@ function PersonForm({ person, people, units, defaultUnit, onClose, onSaved }: {
     matricule: person?.matricule ?? '', badge_code: person?.badge_code ?? '', unit_id: person?.unit_id ?? defaultUnit,
     job_title: person?.job_title ?? '', manager_id: person?.manager_id ?? '',
     parent_name: person?.parent_name ?? '', parent_phone: person?.parent_phone ?? '',
+    // Nouveau membre : domicile proposé dans la province et la ville de l'établissement
+    province: person ? person.province ?? '' : org.province ?? '', city: person ? person.city ?? '' : org.city ?? '', address: person?.address ?? '',
   })
   const [photo, setPhoto] = useState<File | null>(null)
   const [preview, setPreview] = useState<string | null>(null)
@@ -202,6 +212,7 @@ function PersonForm({ person, people, units, defaultUnit, onClose, onSaved }: {
       matricule: f.matricule.trim() || null, badge_code: f.badge_code.trim() || null, unit_id: f.unit_id || null,
       job_title: f.job_title.trim() || null, manager_id: f.manager_id || null,
       parent_name: f.parent_name.trim() || null, parent_phone: f.parent_phone.trim() || null,
+      province: f.province || null, city: f.city.trim() || null, address: f.address.trim() || null,
     }
     const res = person
       ? await supabase.from('people').update(row).eq('id', person.id).select().single()
@@ -263,6 +274,8 @@ function PersonForm({ person, people, units, defaultUnit, onClose, onSaved }: {
               <Field label="WhatsApp du parent" error={errors.parent_phone} hint="Pour prévenir le parent en un clic"><input className="input" inputMode="tel" placeholder="+243 97 123 4567" value={f.parent_phone} onChange={set('parent_phone')} /></Field>
             </>
           )}
+          <LocationFields province={f.province} city={f.city} suffix=" (domicile)" onChange={(v) => setF((x) => ({ ...x, ...v }))} />
+          <Field label="Adresse (quartier, avenue, n°)"><input className="input" maxLength={200} value={f.address} onChange={set('address')} placeholder="Ex. Q. Matonge, av. Kabinda 12" /></Field>
           {org.type === 'company' && (
             <Field label="Responsable hiérarchique">
               <select className="input" value={f.manager_id} onChange={set('manager_id')}>

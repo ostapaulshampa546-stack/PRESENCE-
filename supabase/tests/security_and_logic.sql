@@ -265,10 +265,18 @@ do $$ begin
 exception when check_violation then raise notice 'OK : localisation : ancienne province (Katanga) refusée';
 end $$;
 
--- ---------------- Abonnement payé directement (sans agrégateur)
-select pg_temp.check((select monthly_price = 50 and currency = 'USD' from public.platform_settings), 'abonnement : 50 USD par mois, lisible par les clients');
+update public.people set province = 'Kasaï-Oriental', city = 'Mbuji-Mayi', address = 'Q. Bonzola' where id = (select v from ids where k = 'p_kabila');
+select pg_temp.check((select province || '|' || city from public.people where id = (select v from ids where k = 'p_kabila')) = 'Kasaï-Oriental|Mbuji-Mayi', 'localisation : domicile de l''élève enregistré');
 do $$ begin
-  perform public.record_subscription_payment((select v from ids where k = 'org1'), 1, 50, 'cash');
+  update public.people set province = 'Bandundu' where id = (select v from ids where k = 'p_kabila');
+  raise exception 'ÉCHEC : province inexistante acceptée pour un élève';
+exception when check_violation then raise notice 'OK : localisation : ancienne province (Bandundu) refusée pour un élève';
+end $$;
+
+-- ---------------- Abonnement payé directement (sans agrégateur)
+select pg_temp.check((select monthly_price = 30 and currency = 'USD' from public.platform_settings), 'abonnement : 30 USD par mois, lisible par les clients');
+do $$ begin
+  perform public.record_subscription_payment((select v from ids where k = 'org1'), 1, 30, 'cash');
   raise exception 'ÉCHEC : un administrateur d''organisation enregistre son propre paiement';
 exception when insufficient_privilege then raise notice 'OK : abonnement : seul SMART PRESENCE enregistre un paiement';
 end $$;
@@ -288,7 +296,7 @@ do $$ begin
   raise exception 'ÉCHEC : insertion directe d''un paiement';
 exception when insufficient_privilege then raise notice 'OK : abonnement : pas d''insertion directe de paiement';
 end $$;
-select pg_temp.check(public.org_subscription((select v from ids where k = 'org1')) ->> 'status' = 'active' and public.org_subscription((select v from ids where k = 'org1')) ->> 'monthly_price' = '50.00', 'abonnement : statut et prix visibles par l''administrateur');
+select pg_temp.check(public.org_subscription((select v from ids where k = 'org1')) ->> 'status' = 'active' and public.org_subscription((select v from ids where k = 'org1')) ->> 'monthly_price' = '30.00', 'abonnement : statut et prix visibles par l''administrateur');
 
 -- Super admin
 do $$ begin
@@ -304,10 +312,10 @@ select pg_temp.check(jsonb_array_length(public.platform_overview()) >= 2, 'le su
 -- Paiements reçus, enregistrés par le super administrateur
 create temp table pay (k text primary key, v uuid);
 grant select, insert on pay to authenticated;
-insert into pay select 'p1', (public.record_subscription_payment((select v from ids where k = 'org2'), 1, 50, 'mobile_money', 'MP-0001')).id;
+insert into pay select 'p1', (public.record_subscription_payment((select v from ids where k = 'org2'), 1, 30, 'mobile_money', 'MP-0001')).id;
 select pg_temp.check((select subscription_status = 'active' and paid_until between now() + interval '27 days' and now() + interval '32 days' from public.organizations where id = (select v from ids where k = 'org2')),
   'abonnement : 1 mois payé -> actif jusqu''à dans un mois');
-insert into pay select 'p2', (public.record_subscription_payment((select v from ids where k = 'org2'), 2, 100, 'cash')).id;
+insert into pay select 'p2', (public.record_subscription_payment((select v from ids where k = 'org2'), 2, 60, 'cash')).id;
 select pg_temp.check((select paid_until between now() + interval '88 days' and now() + interval '93 days' from public.organizations where id = (select v from ids where k = 'org2')),
   'abonnement : un nouveau paiement prolonge à partir de la fin déjà payée (3 mois)');
 select pg_temp.check((select period_start = (select period_end from public.subscription_payments where id = (select v from pay where k = 'p1')) from public.subscription_payments where id = (select v from pay where k = 'p2')),
@@ -328,7 +336,7 @@ select pg_temp.check((select paid_until = (select period_end from public.subscri
 select pg_temp.check((select count(*) from public.audit_logs where org_id = (select v from ids where k = 'org2') and action in ('subscription_payment', 'subscription_payment_void')) = 3,
   'abonnement : chaque paiement et annulation est journalisé');
 select pg_temp.check((select monthly_price = 60 and payment_instructions = 'M-Pesa : voir contrat' from public.set_platform_settings(60, 'usd', ' M-Pesa : voir contrat ')), 'abonnement : le super administrateur fixe le prix et les instructions');
-select public.set_platform_settings(50, 'USD', '');
+select public.set_platform_settings(30, 'USD', '');
 -- Expiration automatique : période échue -> paiement en retard
 reset role;
 update public.organizations set paid_until = now() - interval '1 day' where id = (select v from ids where k = 'org2');
