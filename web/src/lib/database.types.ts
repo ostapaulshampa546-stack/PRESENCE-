@@ -332,6 +332,11 @@ isOneToOne: false
 "is_super_admin":
 { Args: Record<PropertyKey, never>; Returns: boolean
                            },
+"monthly_register":
+{ Args: { "p_month": string,"p_org": string,"p_unit"?: string }; Returns: {
+              "days": Json,"matricule": string,"name": string,"person_id": string,"unit": string
+            }[]
+                           },
 "org_users":
 { Args: { "p_org": string }; Returns: {
               "created_at": string,"email": string,"full_name": string,"role": Database["public"]['Enums']["app_role"],"user_id": string

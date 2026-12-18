@@ -10,6 +10,7 @@ const { execSync } = require('child_process')
 const fs = require('fs')
 const os = require('os')
 const path = require('path')
+const SHOTS = path.join(__dirname, '..', '..', 'docs', 'screenshots')
 
 const BASE = 'http://127.0.0.1:5173'
 const API = 'http://127.0.0.1:54321'
@@ -309,6 +310,56 @@ const kinshasaNow = (offsetMin = 0) => sql(`select to_char((now() at time zone '
   await page.getByLabel('Jour suivant').click()
   assert(await page.getByLabel('Jour suivant').isDisabled(), 'date future accessible')
   ok('présences : navigation entre les jours, date future bloquée')
+
+  // Présence prise à tout moment : retour après un départ
+  sql(`update attendance set check_out = now() - interval '10 minutes', check_in = now() - interval '40 minutes' where person_id=(select id from people where org_id='${orgId}' and last_name='Mukendi')`)
+  await page.goto(BASE + '/scan')
+  await page.getByRole('button', { name: 'Matricule' }).click()
+  await page.locator('#manual').fill(sql(`select matricule from people where org_id='${orgId}' and last_name='Mukendi'`))
+  await page.keyboard.press('Enter')
+  await page.getByText('Retour enregistré : présence rouverte').waitFor()
+  assert(sql(`select coalesce(check_out::text,'null') from attendance where person_id=(select id from people where org_id='${orgId}' and last_name='Mukendi')`) === 'null', 'présence non rouverte')
+  ok('pointage à tout moment : une personne qui revient après son départ est acceptée (présence rouverte)')
+
+  // Feuille de présence mensuelle
+  await page.goto(BASE + '/reports')
+  await page.getByRole('tab', { name: 'Feuille mensuelle' }).click()
+  await page.waitForURL(/vue=mensuelle/)
+  const todayIso = sql(`select to_char((now() at time zone timezone)::date, 'YYYY-MM-DD') from organizations where id='${orgId}'`)
+  const dayNum = String(Number(todayIso.slice(8)))
+  const ilRow = page.locator('tbody tr', { hasText: 'Ilunga Patrick' })
+  await ilRow.waitFor()
+  const nbDays = await page.locator('thead th').count() - 6
+  const expectedDays = new Date(Date.UTC(Number(todayIso.slice(0, 4)), Number(todayIso.slice(5, 7)), 0)).getUTCDate()
+  assert(nbDays === expectedDays, `colonnes de jours : ${nbDays} au lieu de ${expectedDays}`)
+  const ilCodes = await ilRow.locator('[data-code]').allTextContents()
+  assert(ilCodes.includes('P'), 'présence du jour absente de la feuille : ' + ilCodes.join(','))
+  sql(`insert into attendance (org_id, person_id, day, status, method, note) select org_id, id, ('${todayIso}'::date - 1), 'absent', 'manual', 'test' from people where org_id='${orgId}' and last_name='Ilunga' on conflict do nothing`)
+  await page.reload()
+  await ilRow.waitFor()
+  const ilCells = await ilRow.locator('td').allTextContents()
+  // cellules : [nom, jours..., P, R, A, E/C, taux]
+  const yIdx = Number(todayIso.slice(8)) - 1 // colonne de la veille (index 1 = jour 1)
+  if (yIdx >= 1) assert(ilCells[yIdx] === 'A', `absence de la veille non affichée (cellule « ${ilCells[yIdx]} »)`)
+  const [pTot, , aTot] = ilCells.slice(1 + expectedDays)
+  assert(Number(pTot) >= 1 && Number(aTot) >= (yIdx >= 1 ? 1 : 0), `totaux incohérents : P=${pTot} A=${aTot}`)
+  const [dl3] = await Promise.all([page.waitForEvent('download'), page.getByRole('button', { name: 'Exporter la feuille' }).click()])
+  assert(dl3.suggestedFilename() === `feuille-presence-${todayIso.slice(0, 7)}.csv`, 'nom de fichier : ' + dl3.suggestedFilename())
+  const csv3 = fs.readFileSync(await dl3.path(), 'utf8').replace(/^\uFEFF/, '').split(/\r?\n/)
+  const h3 = csv3[0].split(';')
+  assert(h3[4] === '1' && h3[3 + expectedDays] === String(expectedDays) && h3.includes('Taux de présence (%)'), 'en-tête export : ' + h3.join('|'))
+  const ilCsv = csv3.find((l) => l.includes('Ilunga Patrick')).split(';')
+  assert(ilCsv[3 + Number(dayNum)] === 'P', 'export : code du jour incorrect')
+  await page.evaluate(() => { window.__printed = 0; window.print = () => { window.__printed++ } })
+  await page.getByRole('button', { name: 'Imprimer la feuille' }).click()
+  assert(await page.evaluate(() => window.__printed) === 1, 'impression de la feuille non déclenchée')
+  await page.getByLabel('Mois précédent').click()
+  await page.getByText('Feuille de présence —').waitFor()
+  assert(await page.getByLabel('Mois suivant').isEnabled(), 'retour au mois courant impossible')
+  await page.getByLabel('Mois suivant').click()
+  assert(await page.getByLabel('Mois suivant').isDisabled(), 'mois futur accessible')
+  await page.screenshot({ path: path.join(SHOTS, '11-feuille-mensuelle.png') })
+  ok(`feuille mensuelle : ${expectedDays} colonnes de jours, codes P/A corrects, totaux, export ${dl3.suggestedFilename()}, impression, navigation par mois`)
 
   // =====================================================================
   // 9. Demandes : refus avec motif, justificatif joint et consultable

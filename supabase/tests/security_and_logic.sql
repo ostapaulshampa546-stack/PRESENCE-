@@ -87,8 +87,25 @@ select pg_temp.check(
   'second scan après l''intervalle minimal = départ');
 select pg_temp.check((select early_departure_minutes from public.attendance where person_id = (select v from ids where k = 'p_kabila')) > 0, 'départ anticipé calculé');
 select pg_temp.check(
-  (public.record_scan((select v from ids where k = 'org1'), (select qr_token from public.people where last_name = 'Kabila'), 'qr')) ->> 'result' = 'already_completed',
-  'troisième scan refusé (journée complète)');
+  (public.record_scan((select v from ids where k = 'org1'), (select qr_token from public.people where last_name = 'Kabila'), 'qr')) ->> 'result' = 'duplicate',
+  'scan juste après le départ refusé (anti-doublon)');
+-- Retour plus tard dans la journée : la présence est rouverte, puis un nouveau départ est pris
+reset role;
+update public.attendance set check_out = now() - interval '10 minutes', check_in = now() - interval '20 minutes' where person_id = (select v from ids where k = 'p_kabila');
+set local role authenticated;
+select pg_temp.as_user('00000000-0000-0000-0000-0000000000a1');
+select pg_temp.check(
+  (public.record_scan((select v from ids where k = 'org1'), (select qr_token from public.people where last_name = 'Kabila'), 'qr')) ->> 'result' = 'return',
+  'retour après départ accepté (présence prise à tout moment)');
+select pg_temp.check((select check_out from public.attendance where person_id = (select v from ids where k = 'p_kabila')) is null, 'retour : présence rouverte (départ effacé)');
+reset role;
+update public.attendance set check_in = now() - interval '30 minutes' where person_id = (select v from ids where k = 'p_kabila');
+set local role authenticated;
+select pg_temp.as_user('00000000-0000-0000-0000-0000000000a1');
+select pg_temp.check(
+  (public.record_scan((select v from ids where k = 'org1'), (select qr_token from public.people where last_name = 'Kabila'), 'qr')) ->> 'result' = 'check_out',
+  'nouveau départ après le retour');
+select pg_temp.check((select count(*) from public.attendance where person_id = (select v from ids where k = 'p_kabila')) = 1, 'toujours une seule ligne de présence pour la journée');
 
 -- Le jeton QR ne peut pas être modifié directement
 do $$ begin
@@ -109,6 +126,9 @@ select pg_temp.check((public.dashboard_stats((select v from ids where k = 'org1'
   and (public.dashboard_stats((select v from ids where k = 'org1')) ->> 'late')::int = 2
   and (public.dashboard_stats((select v from ids where k = 'org1')) ->> 'early_departures')::int = 1, 'statistiques du tableau de bord');
 select pg_temp.check(jsonb_array_length(public.attendance_insights((select v from ids where k = 'org1'), current_date - 30, current_date + 1, 1, 1) -> 'frequent_lates') = 2, 'analyse : retards fréquents');
+select pg_temp.check(
+  (select days ->> to_char((now() at time zone 'UTC')::date, 'YYYY-MM-DD') from public.monthly_register((select v from ids where k = 'org1'), current_date) where matricule = (select matricule from public.people where last_name = 'Kabila')) = 'R',
+  'feuille mensuelle : retard du jour codé « R »');
 
 -- Invitations : un enseignant et un élève lié à sa fiche
 insert into public.invitations (org_id, email, role) select v, 'prof@test.cd', 'teacher' from ids where k = 'org1';
@@ -121,6 +141,7 @@ select pg_temp.check((select count(*) from public.organizations) = 1, 'org2 ne v
 select pg_temp.check((select count(*) from public.people) = 0, 'org2 ne voit aucune personne de org1');
 select pg_temp.check((select count(*) from public.attendance) = 0, 'org2 ne voit aucune présence de org1');
 select pg_temp.check((select count(*) from public.scan_events) = 0, 'org2 ne voit aucun scan de org1');
+select pg_temp.check((select count(*) from public.monthly_register((select v from ids where k = 'org1'), current_date)) = 0, 'org2 ne voit pas la feuille mensuelle de org1');
 select pg_temp.check((select count(*) from public.audit_logs where org_id = (select v from ids where k = 'org1')) = 0, 'org2 ne voit pas le journal de org1');
 do $$ begin
   insert into public.people (org_id, kind, last_name, first_name) values ((select v from ids where k = 'org1'), 'employee', 'Intrus', 'X');
@@ -150,12 +171,16 @@ do $$ begin
 exception when insufficient_privilege then raise notice 'OK : l''enseignant ne peut pas créer de fiche';
 end $$;
 select pg_temp.check((public.record_scan((select v from ids where k = 'org1'), 'inconnu', 'badge')) ->> 'result' = 'unknown', 'l''enseignant peut pointer');
+update public.attendance set status = 'absent', note = 'Appel en classe' where person_id = (select v from ids where k = 'p_luhata');
+select pg_temp.check((select status from public.attendance where person_id = (select v from ids where k = 'p_luhata')) = 'absent', 'l''enseignant peut marquer présent / absent (appel)');
+select pg_temp.check((select count(*) from public.monthly_register((select v from ids where k = 'org1'), current_date)) = 3, 'feuille mensuelle : une ligne par membre');
 
 -- ---------------- Élève (lié à sa fiche)
 select pg_temp.as_user('00000000-0000-0000-0000-0000000000d1');
 select pg_temp.check(public.accept_invitations() = 1, 'invitation de l''élève acceptée (e-mail insensible à la casse)');
 select pg_temp.check((select count(*) from public.people) = 1, 'l''élève ne voit que sa propre fiche');
 select pg_temp.check((select count(*) from public.attendance) = 1, 'l''élève ne voit que ses présences');
+select pg_temp.check((select count(*) from public.monthly_register((select v from ids where k = 'org1'), current_date)) = 1, 'l''élève ne voit que sa ligne de la feuille mensuelle');
 select pg_temp.check((select count(*) from public.memberships) = 1, 'l''élève ne voit que sa propre appartenance');
 do $$ begin
   perform public.record_scan((select v from ids where k = 'org1'), 'x', 'qr');

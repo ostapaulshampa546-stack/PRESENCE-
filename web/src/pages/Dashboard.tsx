@@ -21,6 +21,7 @@ const RESULT_LABEL: Record<string, [string, string]> = {
   check_in: ['Arrivée', 'bg-emerald-100 text-emerald-700'],
   check_out: ['Départ', 'bg-electric-50 text-electric-600'],
   duplicate: ['Doublon refusé', 'bg-amber-100 text-amber-700'],
+  return: ['Retour', 'bg-emerald-100 text-emerald-700'],
   already_completed: ['Déjà complet', 'bg-slate-100 text-slate-600'],
   unknown: ['Inconnu', 'bg-rose-100 text-rose-700'],
   inactive: ['Inactif', 'bg-rose-100 text-rose-700'],

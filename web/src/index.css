@@ -27,4 +27,6 @@ body { @apply bg-slate-50 text-slate-800 antialiased; }
   .no-print { display: none !important; }
   body { background: white; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
   .print-area { box-shadow: none !important; }
+  .overflow-x-auto { overflow: visible !important; }
+  .sticky { position: static !important; }
 }

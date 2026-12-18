@@ -108,7 +108,7 @@ export const can = {
   manageUsers: (r?: Role) => !!r && MANAGERS.includes(r),
   viewOrgData: (r?: Role) => !!r && STAFF.includes(r),
   scan: (r?: Role) => !!r && STAFF.includes(r),
-  editAttendance: (r?: Role) => !!r && [...MANAGERS, 'supervisor'].includes(r),
+  editAttendance: (r?: Role) => !!r && STAFF.includes(r), // appel en classe possible par les enseignants
   reviewRequests: (r?: Role) => !!r && [...MANAGERS, 'supervisor'].includes(r),
   settings: (r?: Role) => r === 'org_admin',
   auditLog: (r?: Role) => r === 'org_admin' || r === 'director',

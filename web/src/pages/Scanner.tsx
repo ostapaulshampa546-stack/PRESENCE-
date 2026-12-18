@@ -128,7 +128,7 @@ export function ScannerPage() {
               <div className="flex items-center gap-4">
                 {result.person ? <Avatar path={result.person.photo_path} name={result.person.name} size={72} /> : <Icon className="h-14 w-14" />}
                 <div className="min-w-0">
-                  <div className="flex items-center gap-2 text-xl font-bold"><Icon className="h-6 w-6 shrink-0" /> {result.result === 'check_in' ? (result.status === 'late' ? 'En retard' : 'Présent(e)') : result.result === 'check_out' ? 'Départ' : 'Refusé'}</div>
+                  <div className="flex items-center gap-2 text-xl font-bold"><Icon className="h-6 w-6 shrink-0" /> {result.result === 'check_in' ? (result.status === 'late' ? 'En retard' : 'Présent(e)') : result.result === 'check_out' ? 'Départ' : result.result === 'return' ? 'Retour' : 'Refusé'}</div>
                   {result.person && <div className="truncate text-lg font-semibold">{result.person.name}</div>}
                   {result.person?.unit && <div className="text-sm">{result.person.unit}{result.person.matricule ? ` · ${result.person.matricule}` : ''}</div>}
                 </div>
@@ -149,7 +149,7 @@ export function ScannerPage() {
                 {history.map((h, i) => (
                   <li key={i} className="flex justify-between gap-2 py-1.5">
                     <span className="truncate">{h.person?.name ?? 'Inconnu'}</span>
-                    <span className={h.ok ? 'text-emerald-600' : 'text-rose-600'}>{h.result === 'check_in' ? 'Arrivée' : h.result === 'check_out' ? 'Départ' : 'Refusé'} · {h.at.toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' })}</span>
+                    <span className={h.ok ? 'text-emerald-600' : 'text-rose-600'}>{h.result === 'check_in' ? 'Arrivée' : h.result === 'check_out' ? 'Départ' : h.result === 'return' ? 'Retour' : 'Refusé'} · {h.at.toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' })}</span>
                   </li>
                 ))}
               </ul>

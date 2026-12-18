@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useState } from 'react'
-import { Download, Printer, Lightbulb } from 'lucide-react'
+import { Download, Printer, Lightbulb, BarChart3, CalendarDays } from 'lucide-react'
+import { useSearchParams } from 'react-router-dom'
+import { MonthlyRegister } from './MonthlyRegister'
 import { Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis, Legend } from 'recharts'
 import { supabase, errorMessage } from '../lib/supabase'
 import { useOrg } from '../context/AuthContext'
@@ -9,6 +11,33 @@ import { addDays, downloadCsv, fmtDate, fmtMinutes, todayIn } from '../lib/forma
 import { localRecommendations, type Insights, type PersonInsight } from '../lib/insights'
 
 export function ReportsPage() {
+  const [params, setParams] = useSearchParams()
+  const tab = params.get('vue') === 'mensuelle' ? 'monthly' : 'stats'
+  const tabs = [
+    { id: 'stats', label: 'Statistiques', icon: <BarChart3 className="h-4 w-4" /> },
+    { id: 'monthly', label: 'Feuille mensuelle', icon: <CalendarDays className="h-4 w-4" /> },
+  ] as const
+  return (
+    <div>
+      <div role="tablist" aria-label="Type de rapport" className="no-print mb-4 inline-flex rounded-xl border border-slate-200 bg-white p-1">
+        {tabs.map((t) => (
+          <button key={t.id} role="tab" aria-selected={tab === t.id} onClick={() => setParams(t.id === 'monthly' ? { vue: 'mensuelle' } : {})}
+            className={`flex items-center gap-2 rounded-lg px-4 py-2 text-sm font-semibold transition ${tab === t.id ? 'bg-navy-900 text-white' : 'text-slate-600 hover:bg-slate-100'}`}>
+            {t.icon}{t.label}
+          </button>
+        ))}
+      </div>
+      {tab === 'monthly' ? (
+        <>
+          <PageHeader title="Feuille de présence mensuelle" subtitle="Une ligne par membre, une colonne par jour du mois" />
+          <MonthlyRegister />
+        </>
+      ) : <StatsReport />}
+    </div>
+  )
+}
+
+function StatsReport() {
   const { org } = useOrg()
   const today = todayIn(org.timezone)
   const [from, setFrom] = useState(addDays(today, -29))

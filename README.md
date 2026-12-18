@@ -86,15 +86,15 @@ Sans clé, l'interface affiche un message clair et l'analyse automatique reste d
 ## Tests
 
 ```bash
-# Sécurité (isolation multi-tenant, rôles) et logique de pointage — 46 vérifications
+# Sécurité (isolation multi-tenant, rôles) et logique de pointage — 55 vérifications
 psql "postgresql://postgres:postgres@127.0.0.1:54322/postgres" -v ON_ERROR_STOP=1 -f supabase/tests/security_and_logic.sql
 
 # Parcours complet dans un vrai navigateur — 24 étapes (nécessite `supabase start` et `npm run dev`)
 node web/e2e/e2e.cjs
 
-# Parcours étendu — 22 étapes : structure, horaires, édition/archivage/suppression de membres,
+# Parcours étendu — 24 étapes : structure, horaires, édition/archivage/suppression de membres,
 # exports CSV, carte perdue (QR régénéré), badge, 10 scans simultanés, temps réel,
-# correction manuelle, colonnes Présent / Absent, impression, justificatif PDF + refus, mot de passe oublié (e-mail lu
+# correction manuelle, colonnes Présent / Absent, impression, retour après départ, feuille mensuelle, justificatif PDF + refus, mot de passe oublié (e-mail lu
 # dans Mailpit, http://127.0.0.1:54324), multi-organisation, super admin, université, entreprise
 node web/e2e/e2e-extended.cjs
 
