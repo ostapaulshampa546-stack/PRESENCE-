@@ -51,9 +51,9 @@ export function MonthlyRegister() {
     return Array.from({ length: n }, (_, i) => {
       const iso = `${month}-${String(i + 1).padStart(2, '0')}`
       const dow = ((new Date(`${iso}T12:00:00Z`).getUTCDay() + 6) % 7) + 1
-      return { iso, num: i + 1, dow, weekend: dow >= 6, future: iso > today }
+      return { iso, num: i + 1, dow, weekend: !org.working_days.includes(dow), future: iso > today }
     })
-  }, [month, today])
+  }, [month, today, org.working_days])
 
   const totals = useMemo(() => (rows ?? []).map((r) => {
     const c = { P: 0, R: 0, A: 0, E: 0, C: 0 }
@@ -162,6 +162,7 @@ export function MonthlyRegister() {
           <div className="flex flex-wrap gap-x-4 gap-y-1 border-t border-slate-100 px-4 py-3 text-xs text-slate-600">
             {LEGEND.map(([k, l]) => <span key={k} className="flex items-center gap-1.5"><span className={`inline-flex h-4 w-4 items-center justify-center rounded text-[10px] font-bold ${CODE_STYLE[k]}`}>{k}</span>{l}</span>)}
             <span className="flex items-center gap-1.5"><span className="text-slate-300">·</span> Non pointé</span>
+            <span className="flex items-center gap-1.5"><span className="inline-block h-3 w-4 rounded-sm bg-slate-100" /> Jour fermé</span>
             <span className="text-slate-400">Plusieurs séances le même jour : une présence à l'une d'elles compte la journée.</span>
           </div>
         </Card>

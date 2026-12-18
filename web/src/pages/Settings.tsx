@@ -5,6 +5,7 @@ import { useAuth, useOrg } from '../context/AuthContext'
 import { Alert, Badge, Button, Card, Field, PageHeader, useToast } from '../components/ui'
 import { can, ORG_TYPE_LABELS } from '../lib/labels'
 import { fmtDate, fmtDateTime } from '../lib/format'
+import { WorkingDaysPicker } from '../components/WorkingDays'
 
 const PLANS = [
   { id: 'free', name: 'Essai / Gratuit', limit: 100, price: '0 $' },
@@ -25,6 +26,7 @@ export function SettingsPage() {
     academic_year: org.academic_year ?? '', default_start_time: org.default_start_time.slice(0, 5), default_end_time: org.default_end_time.slice(0, 5),
     late_tolerance_minutes: String(org.late_tolerance_minutes), min_scan_interval_minutes: String(org.min_scan_interval_minutes),
   })
+  const [days, setDays] = useState<number[]>(org.working_days)
   const [error, setError] = useState('')
   const [saving, setSaving] = useState(false)
   const [logs, setLogs] = useState<Tables<'audit_logs'>[]>([])
@@ -50,7 +52,7 @@ export function SettingsPage() {
     const { error, count } = await supabase.from('organizations').update({
       name: f.name.trim(), address: f.address || null, phone: f.phone || null, email: f.email || null, timezone: f.timezone,
       academic_year: f.academic_year || null, default_start_time: f.default_start_time, default_end_time: f.default_end_time,
-      late_tolerance_minutes: tol, min_scan_interval_minutes: gap,
+      late_tolerance_minutes: tol, min_scan_interval_minutes: gap, working_days: days,
     }, { count: 'exact' }).eq('id', org.id)
     setSaving(false)
     if (error || !count) return setError(error ? errorMessage(error) : 'Modification non autorisée.')
@@ -82,6 +84,14 @@ export function SettingsPage() {
                 <Field label="Heure de départ par défaut"><input type="time" className="input" value={f.default_end_time} onChange={set('default_end_time')} /></Field>
                 <Field label="Tolérance de retard (min)"><input type="number" min={0} max={240} className="input" value={f.late_tolerance_minutes} onChange={set('late_tolerance_minutes')} /></Field>
                 <Field label="Intervalle anti-double pointage (min)" hint="Un 2e scan avant ce délai est refusé (et journalisé)."><input type="number" min={0} max={720} className="input" value={f.min_scan_interval_minutes} onChange={set('min_scan_interval_minutes')} /></Field>
+              </div>
+              <div>
+                <span className="label">Jours d'ouverture</span>
+                <WorkingDaysPicker value={days} onChange={setDays} />
+                <p className="mt-1 text-xs text-slate-500">
+                  {days.includes(6) ? 'Le samedi est un jour de cours / travail : il compte dans la clôture des absences et les rapports.' : 'Le samedi est facultatif : activez-le si votre établissement a cours le samedi.'}
+                  {' '}Les jours fermés ne génèrent aucune absence ; le pointage y reste possible pour une activité exceptionnelle. Pensez à cocher les mêmes jours dans vos horaires.
+                </p>
               </div>
               <Button type="submit" loading={saving}><Save className="h-4 w-4" /> Enregistrer</Button>
             </form>

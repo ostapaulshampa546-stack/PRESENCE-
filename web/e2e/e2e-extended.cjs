@@ -48,10 +48,11 @@ async function signup(page, name, email) {
   await page.getByLabel('Confirmer le mot de passe').fill(PWD)
   await page.getByRole('button', { name: 'Créer mon compte' }).click()
 }
-async function createOrg(page, typeLabel, name) {
+async function createOrg(page, typeLabel, name, { saturday = false } = {}) {
   await page.waitForURL('**/onboarding')
   if (typeLabel) await page.getByRole('button', { name: typeLabel }).click()
   await page.getByPlaceholder('Ex. École Sainte Marie').fill(name)
+  if (saturday) await page.getByRole('checkbox', { name: 'Ouvert le samedi' }).click()
   await page.getByRole('button', { name: "Enregistrer l'établissement" }).click()
   await page.waitForURL('**/structure')
 }
@@ -361,6 +362,38 @@ const kinshasaNow = (offsetMin = 0) => sql(`select to_char((now() at time zone '
   await page.screenshot({ path: path.join(SHOTS, '11-feuille-mensuelle.png') })
   ok(`feuille mensuelle : ${expectedDays} colonnes de jours, codes P/A corrects, totaux, export ${dl3.suggestedFilename()}, impression, navigation par mois`)
 
+  // Samedi facultatif : jours d'ouverture dans Paramètres
+  assert(sql(`select working_days::text from organizations where id='${orgId}'`) === '{1,2,3,4,5}', 'jours par défaut : lundi-vendredi attendu')
+  const satHead = () => page.locator('thead th').filter({ hasText: /^Sa\d/ }).first()
+  assert((await satHead().getAttribute('class')).includes('bg-slate-100'), 'samedi non grisé alors que fermé')
+  await page.goto(BASE + '/settings')
+  const satBox = page.getByRole('checkbox', { name: 'Ouvert le samedi' })
+  assert(await satBox.getAttribute('aria-checked') === 'false', 'samedi coché par défaut')
+  await satBox.click()
+  await page.getByText('Le samedi est un jour de cours / travail').waitFor()
+  await page.getByRole('button', { name: 'Enregistrer' }).click()
+  await page.getByText('Paramètres enregistrés.').waitFor()
+  assert(sql(`select working_days::text from organizations where id='${orgId}'`) === '{1,2,3,4,5,6}', 'samedi non enregistré')
+  await page.goto(BASE + '/reports?vue=mensuelle')
+  await page.locator('tbody tr').first().waitFor()
+  assert(!(await satHead().getAttribute('class')).includes('bg-slate-100'), 'samedi encore grisé alors qu\'ouvert')
+  // Un samedi fermé : clôture désactivée et message ; ouvert : clôture possible
+  const lastSat = (() => { const d = new Date(todayIso + 'T12:00:00Z'); d.setUTCDate(d.getUTCDate() - ((d.getUTCDay() + 1) % 7)); return d.toISOString().slice(0, 10) })()
+  await page.goto(BASE + '/attendance')
+  await page.locator('input[type=date]').fill(lastSat)
+  await page.locator('tbody tr').first().waitFor()
+  assert(await page.getByRole('button', { name: 'Clôturer la journée' }).isEnabled(), 'clôture impossible un samedi ouvert')
+  sql(`update organizations set working_days='{1,2,3,4,5}' where id='${orgId}'`)
+  await page.reload()
+  await page.locator('input[type=date]').fill(lastSat)
+  await page.getByText("Le samedi n'est pas un jour d'ouverture").waitFor()
+  assert(await page.getByRole('button', { name: 'Clôturer la journée' }).isDisabled(), 'clôture possible un samedi fermé')
+  // Un administrateur ne peut pas changer lui-même son offre (correctif de sécurité)
+  const adminTok2 = await login(ADMIN)
+  const r2 = await fetch(`${API}/rest/v1/organizations?id=eq.${orgId}`, { method: 'PATCH', headers: { apikey: KEY, Authorization: `Bearer ${adminTok2}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ plan: 'premium', member_limit: 999999 }) })
+  assert(r2.status === 403 && sql(`select plan || '|' || member_limit from organizations where id='${orgId}'`) === 'free|100', 'offre modifiable par l\'administrateur : HTTP ' + r2.status)
+  ok('samedi facultatif : désactivé par défaut, activable dans Paramètres (et à la création), grisé ou non dans la feuille, clôture bloquée un samedi fermé ; offre non modifiable par l\'administrateur')
+
   // =====================================================================
   // 9. Demandes : refus avec motif, justificatif joint et consultable
   // =====================================================================
@@ -456,8 +489,9 @@ const kinshasaNow = (offsetMin = 0) => sql(`select to_char((now() at time zone '
   const U = await newPage(browser)
   const UNI = `doyen${stamp}@univ.test`
   await signup(U.page, 'Doyen Mbala', UNI)
-  await createOrg(U.page, /Université/, 'Université de Kinshasa — Test')
+  await createOrg(U.page, /Université/, 'Université de Kinshasa — Test', { saturday: true })
   const uniId = sql(`select org_id from memberships m join auth.users u on u.id=m.user_id where u.email='${UNI}'`)
+  assert(sql(`select working_days::text from organizations where id='${uniId}'`) === '{1,2,3,4,5,6}', 'samedi coché à la création non enregistré')
   const addUnit = async (tab, name, code, parent) => {
     await U.page.getByRole('button', { name: new RegExp('^' + tab) }).click()
     await U.page.getByRole('button', { name: /Ajouter :/ }).click()
@@ -501,7 +535,7 @@ const kinshasaNow = (offsetMin = 0) => sql(`select to_char((now() at time zone '
   assert(sql(`select s.name from attendance a join schedules s on s.id=a.schedule_id where a.org_id='${uniId}'`) === 'Algorithmique — CM', 'présence non rattachée au cours')
   await U.page.goto(BASE + '/reports')
   await U.page.getByText('Taux de présence par unité').waitFor()
-  ok('université : faculté › département › promotion, professeur, cours avec salle ; présence au cours rattachée à la séance (horaire hérité du département)')
+  ok('université (créée avec cours le samedi) : faculté › département › promotion, professeur, cours avec salle ; présence au cours rattachée à la séance (horaire hérité du département)')
 
   // =====================================================================
   // 14. Entreprise : responsable hiérarchique, demande de congé, clôture
@@ -510,6 +544,7 @@ const kinshasaNow = (offsetMin = 0) => sql(`select to_char((now() at time zone '
   const HR = `rh${stamp}@entreprise.test`
   await signup(C.page, 'Grace RH', HR)
   await createOrg(C.page, /Entreprise/, 'Congo Logistique SA')
+  sql(`update organizations set working_days='{1,2,3,4,5,6,7}' where name='Congo Logistique SA' and created_at > now() - interval '1 hour'`) // test indépendant du jour de la semaine
   const coId = sql(`select org_id from memberships m join auth.users u on u.id=m.user_id where u.email='${HR}'`)
   await C.page.getByRole('button', { name: /Ajouter : département/ }).click()
   await modal(C.page).getByLabel('Nom *').fill('Comptabilité')

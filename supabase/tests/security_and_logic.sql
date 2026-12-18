@@ -36,7 +36,7 @@ insert into ids values ('org1', public.create_organization('École Sainte Marie'
 select pg_temp.check((select role from public.memberships where org_id = (select v from ids where k = 'org1') and user_id = auth.uid()) = 'org_admin', 'le créateur devient administrateur');
 
 -- Réglage du fuseau sur UTC pour un test déterministe des retards
-update public.organizations set timezone = 'UTC', late_tolerance_minutes = 10, min_scan_interval_minutes = 5 where id = (select v from ids where k = 'org1');
+update public.organizations set timezone = 'UTC', late_tolerance_minutes = 10, min_scan_interval_minutes = 5, working_days = '{1,2,3,4,5,6,7}' where id = (select v from ids where k = 'org1');
 
 insert into public.units (org_id, kind, name, code) select v, 'class', '1ère Primaire A', '1P' from ids where k = 'org1' returning id;
 insert into ids select 'unit1', id from public.units where name = '1ère Primaire A';
@@ -120,6 +120,24 @@ select (select v from ids where k = 'org1'), (select v from ids where k = 'p_mbu
   (now() at time zone 'UTC')::date, (now() at time zone 'UTC')::date, 'Rendez-vous médical', auth.uid();
 update public.absence_requests set status = 'approved', reviewed_by = auth.uid(), reviewed_at = now() where person_id = (select v from ids where k = 'p_mbuyi');
 select pg_temp.check(public.close_day((select v from ids where k = 'org1'), (now() at time zone 'UTC')::date) = 1, 'clôture : 1 personne sans pointage traitée');
+-- Jours d'ouverture : un jour non ouvert (ex. samedi) ne peut pas être clôturé
+update public.organizations set working_days = (select array_agg(d)::smallint[] from generate_series(1, 7) d where d <> extract(isodow from (now() at time zone 'UTC')::date))
+  where id = (select v from ids where k = 'org1');
+do $$ begin
+  perform public.close_day((select v from ids where k = 'org1'), (now() at time zone 'UTC')::date);
+  raise exception 'ÉCHEC : clôture d''un jour non ouvert';
+exception when raise_exception then
+  if sqlerrm like 'ÉCHEC%' then raise; end if;
+  raise notice 'OK : clôture refusée un jour non ouvert (%)', left(sqlerrm, 60);
+end $$;
+select pg_temp.check((select working_days from public.organizations where id = (select v from ids where k = 'org1')) is not null, 'jours d''ouverture modifiables par l''administrateur');
+update public.organizations set working_days = '{1,2,3,4,5,6,7}' where id = (select v from ids where k = 'org1');
+-- L'administrateur ne peut pas modifier lui-même son offre ni sa limite
+do $$ begin
+  update public.organizations set plan = 'premium', member_limit = 999999 where id = (select v from ids where k = 'org1');
+  raise exception 'ÉCHEC : l''administrateur peut changer son offre';
+exception when insufficient_privilege then raise notice 'OK : offre et limite non modifiables par l''administrateur';
+end $$;
 select pg_temp.check((select status from public.attendance where person_id = (select v from ids where k = 'p_mbuyi')) = 'excused', 'absence justifiée approuvée => excusé');
 
 select pg_temp.check((public.dashboard_stats((select v from ids where k = 'org1')) ->> 'present')::int = 2

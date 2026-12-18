@@ -6,6 +6,7 @@ import { useAuth } from '../context/AuthContext'
 import { Alert, Button, Card, Field } from '../components/ui'
 import { Logo } from '../components/Logo'
 import { ORG_TYPE_LABELS, type OrgType } from '../lib/labels'
+import { DEFAULT_WORKING_DAYS, WorkingDaysPicker } from '../components/WorkingDays'
 
 const TYPES: { type: OrgType; icon: typeof School; desc: string }[] = [
   { type: 'school', icon: School, desc: 'Élèves, enseignants, classes, sections, options' },
@@ -19,6 +20,7 @@ export function OnboardingPage() {
   const { refresh, selectOrg, signOut, profile, memberships } = useAuth()
   const [type, setType] = useState<OrgType>('school')
   const [form, setForm] = useState({ name: '', address: '', phone: '', email: '', timezone: 'Africa/Kinshasa' })
+  const [days, setDays] = useState<number[]>(DEFAULT_WORKING_DAYS)
   const [error, setError] = useState('')
   const [loading, setLoading] = useState(false)
   const nav = useNavigate()
@@ -34,6 +36,10 @@ export function OnboardingPage() {
       p_email: form.email || undefined, p_timezone: form.timezone,
     })
     if (error) { setLoading(false); return setError(errorMessage(error)) }
+    if (days.join() !== DEFAULT_WORKING_DAYS.join()) {
+      const { error: e2 } = await supabase.from('organizations').update({ working_days: days }).eq('id', data as string)
+      if (e2) setError(`Établissement créé, mais les jours d'ouverture n'ont pas été enregistrés : ${errorMessage(e2)}`)
+    }
     selectOrg(data as string)
     await refresh()
     setLoading(false)
@@ -81,6 +87,11 @@ export function OnboardingPage() {
                   {TIMEZONES.map((tz) => <option key={tz}>{tz}</option>)}
                 </select>
               </Field>
+            </div>
+            <div>
+              <span className="label">Jours de cours / de travail</span>
+              <WorkingDaysPicker value={days} onChange={setDays} />
+              <p className="mt-1 text-xs text-slate-500">Du lundi au vendredi par défaut. Cochez « Sam » si vous avez cours le samedi (modifiable plus tard dans Paramètres).</p>
             </div>
             <Button type="submit" loading={loading} className="w-full sm:w-auto">Enregistrer l'établissement</Button>
             <p className="text-xs text-slate-500">Essai gratuit de 30 jours, jusqu'à 100 membres. Vous serez administrateur de cet espace.</p>

@@ -3,10 +3,11 @@ import { Download, Printer, Lock, ChevronLeft, ChevronRight, Check, X } from 'lu
 import { PieChart, Pie, Cell, ResponsiveContainer } from 'recharts'
 import { supabase, errorMessage, type Tables } from '../lib/supabase'
 import { useOrg } from '../context/AuthContext'
-import { Badge, Button, Card, Empty, PageHeader, Spinner, confirmAction, useToast } from '../components/ui'
+import { Alert, Badge, Button, Card, Empty, PageHeader, Spinner, confirmAction, useToast } from '../components/ui'
 import { can, METHOD_LABELS, STATUS_COLORS, STATUS_LABELS, type AttendanceStatus } from '../lib/labels'
 import { addDays, downloadCsv, fmtDate, fmtMinutes, fmtTime, fullName, todayIn } from '../lib/format'
 import { unitOptions, useUnits } from '../lib/hooks'
+import { DAY_NAMES, isoWeekday } from '../components/WorkingDays'
 
 type Att = Tables<'attendance'>
 type Person = Tables<'people'>
@@ -26,6 +27,8 @@ export function AttendancePage() {
   const [att, setAtt] = useState<Att[]>([])
   const [closing, setClosing] = useState(false)
   const editable = can.editAttendance(role)
+  const dow = isoWeekday(day)
+  const openDay = org.working_days.includes(dow)
 
   const load = useCallback(async () => {
     let pq = supabase.from('people').select('*').eq('org_id', org.id).eq('active', true).order('last_name').order('first_name')
@@ -95,7 +98,7 @@ export function AttendancePage() {
         actions={<>
           <Button variant="secondary" onClick={exportCsv} disabled={!rows.length}><Download className="h-4 w-4" /> Exporter Excel</Button>
           <Button variant="secondary" onClick={() => window.print()}><Printer className="h-4 w-4" /> Imprimer / PDF</Button>
-          {can.scan(role) && <Button onClick={closeDay} loading={closing} disabled={day > today}><Lock className="h-4 w-4" /> Clôturer la journée</Button>}
+          {can.scan(role) && <Button onClick={closeDay} loading={closing} disabled={day > today || !openDay} title={openDay ? undefined : `Le ${DAY_NAMES[dow - 1]} n'est pas un jour d'ouverture`}><Lock className="h-4 w-4" /> Clôturer la journée</Button>}
         </>} />
       <Card className="no-print mb-4">
         <div className="flex flex-wrap items-center gap-2">
@@ -108,6 +111,7 @@ export function AttendancePage() {
           </select>
         </div>
       </Card>
+      {!openDay && <div className="no-print mb-4"><Alert kind="info">Le {DAY_NAMES[dow - 1]} n'est pas un jour d'ouverture de l'établissement : aucune absence n'est enregistrée automatiquement. Vous pouvez quand même pointer ou marquer une présence (activité exceptionnelle). Pour avoir cours le {DAY_NAMES[dow - 1]}, activez-le dans Paramètres → Jours d'ouverture.</Alert></div>}
       {!people ? <Spinner /> : rows.length === 0 ? <Empty title="Aucun membre actif dans cette sélection" /> : (
         <div className="grid gap-4 xl:grid-cols-4">
           <Card className="overflow-hidden p-0 sm:p-0 xl:col-span-3">

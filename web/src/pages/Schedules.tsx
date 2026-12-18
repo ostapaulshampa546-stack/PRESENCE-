@@ -67,7 +67,7 @@ function ScheduleForm({ schedule, units, onClose, onSaved }: { schedule: Schedul
   const { org } = useOrg()
   const [instructors, setInstructors] = useState<Tables<'people'>[]>([])
   const [f, setF] = useState({
-    name: schedule?.name ?? '', unit_id: schedule?.unit_id ?? '', weekdays: schedule?.weekdays ?? [1, 2, 3, 4, 5],
+    name: schedule?.name ?? '', unit_id: schedule?.unit_id ?? '', weekdays: schedule?.weekdays ?? org.working_days,
     start_time: schedule?.start_time.slice(0, 5) ?? org.default_start_time.slice(0, 5), end_time: schedule?.end_time.slice(0, 5) ?? org.default_end_time.slice(0, 5),
     tolerance: schedule?.late_tolerance_minutes?.toString() ?? '', room: schedule?.room ?? '', instructor: schedule?.instructor_person_id ?? '',
   })

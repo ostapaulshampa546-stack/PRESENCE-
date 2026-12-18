@@ -72,7 +72,7 @@ const imagesLoaded = (page) => page.waitForFunction(() => [...document.images].e
   await page.waitForURL('**/structure')
   const orgId = sql(`select id from organizations where name='École Sainte Marie' and created_by=(select id from auth.users where email='${ADMIN}')`)
   // Horaire par défaut couvrant toute la journée pour un test déterministe (arrivée sans retard)
-  sql(`update organizations set default_start_time=greatest((now() at time zone 'Africa/Kinshasa')::time - interval '5 minutes', time '00:00'), default_end_time='23:59', min_scan_interval_minutes=5 where id='${orgId}'`)
+  sql(`update organizations set default_start_time=greatest((now() at time zone 'Africa/Kinshasa')::time - interval '5 minutes', time '00:00'), default_end_time='23:59', min_scan_interval_minutes=5, working_days='{1,2,3,4,5,6,7}' where id='${orgId}'`)
   ok('établissement créé (validation du nom vérifiée)')
 
   // ---- Structure
