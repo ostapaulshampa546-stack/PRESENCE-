@@ -1,15 +1,19 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
-import { Camera, CameraOff, CheckCircle2, AlertTriangle, XCircle, Hash, CreditCard, QrCode, RotateCcw } from 'lucide-react'
+import { Camera, CameraOff, CheckCircle2, AlertTriangle, XCircle, Hash, CreditCard, QrCode, RotateCcw, ScanLine, Usb, Bluetooth, Radio } from 'lucide-react'
 import { supabase, errorMessage } from '../lib/supabase'
 import { useOrg } from '../context/AuthContext'
 import { Avatar, Button, Card, PageHeader } from '../components/ui'
 import { fmtTime } from '../lib/format'
+import { decodeReaderInput } from '../lib/reader'
 
 type ScanResult = {
   ok: boolean; result: string; message: string; status?: string; late_minutes?: number; check_in?: string; check_out?: string; schedule?: string
   person?: { id: string; name: string; matricule: string | null; photo_path: string | null; unit: string | null }
 }
-type Mode = 'qr' | 'matricule' | 'badge'
+type Mode = 'qr' | 'reader' | 'matricule' | 'badge'
+type Method = 'qr' | 'matricule' | 'badge'
+const MODE_KEY = 'sp-scan-mode'
+const savedMode = (): Mode => { const m = localStorage.getItem(MODE_KEY); return m === 'reader' || m === 'matricule' || m === 'badge' ? m : 'qr' }
 
 function beep(ok: boolean) {
   try {
@@ -23,7 +27,11 @@ function beep(ok: boolean) {
 
 export function ScannerPage() {
   const { org } = useOrg()
-  const [mode, setMode] = useState<Mode>('qr')
+  const [mode, setMode] = useState<Mode>(savedMode)
+  const [defaultMode, setDefaultMode] = useState(savedMode() === 'reader')
+  const [focused, setFocused] = useState(() => document.hasFocus())
+  const [lastCode, setLastCode] = useState<{ raw: string; value: string; fixed: boolean; at: Date } | null>(null)
+  const bufRef = useRef<{ text: string; at: number }>({ text: '', at: 0 })
   const [result, setResult] = useState<ScanResult | null>(null)
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
@@ -35,14 +43,19 @@ export function ScannerPage() {
   const busyRef = useRef(false)
   const inputRef = useRef<HTMLInputElement>(null)
 
-  const submit = useCallback(async (value: string, method: Mode) => {
+  const submit = useCallback(async (value: string, method: Method, opts: { device?: string; fallbackMatricule?: boolean } = {}) => {
     const v = value.trim()
     if (!v || busyRef.current) return
     // Anti-rebond côté appareil : même code lu dans les 4 s = ignoré (le serveur contrôle aussi les doublons)
     if (lastRef.current.value === v && Date.now() - lastRef.current.at < 4000) return
     lastRef.current = { value: v, at: Date.now() }
     busyRef.current = true; setBusy(true); setError('')
-    const { data, error } = await supabase.rpc('record_scan', { p_org: org.id, p_value: v, p_method: method, p_device: navigator.userAgent.slice(0, 120) })
+    const device = `${opts.device ? opts.device + ' · ' : ''}${navigator.userAgent}`.slice(0, 120)
+    let { data, error } = await supabase.rpc('record_scan', { p_org: org.id, p_value: v, p_method: method, p_device: device })
+    // Lecteur externe : un code inconnu comme badge est essayé comme matricule (code-barres du matricule)
+    if (!error && opts.fallbackMatricule && (data as unknown as ScanResult)?.result === 'unknown') {
+      ({ data, error } = await supabase.rpc('record_scan', { p_org: org.id, p_value: v, p_method: 'matricule', p_device: device }))
+    }
     busyRef.current = false; setBusy(false)
     if (error) { setError(errorMessage(error)); beep(false); return }
     const r = data as unknown as ScanResult
@@ -73,12 +86,57 @@ export function ScannerPage() {
   }
 
   useEffect(() => () => { stopCamera() }, [stopCamera])
+
+  // Lecteur externe (USB ou sans fil) : il tape le code puis Entrée. On écoute tout le clavier
+  // de la page, sans avoir à cliquer dans un champ.
+  useEffect(() => {
+    if (mode !== 'reader') return
+    const onFocus = () => setFocused(true)
+    const onBlur = () => setFocused(false)
+    const onKey = (e: KeyboardEvent) => {
+      const t = e.target as HTMLElement | null
+      if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT')) return
+      if (e.metaKey || (e.ctrlKey && !e.altKey)) return // raccourcis clavier (AltGr = Ctrl+Alt reste accepté)
+      const now = Date.now()
+      if (now - bufRef.current.at > 1500) bufRef.current.text = '' // fragment abandonné
+      bufRef.current.at = now
+      if (e.key === 'Enter' || e.key === 'Tab') {
+        const raw = bufRef.current.text
+        bufRef.current.text = ''
+        if (!raw) return
+        e.preventDefault()
+        const d = decodeReaderInput(raw)
+        if (!d) return
+        setLastCode({ raw, value: d.value, fixed: d.layoutFixed, at: new Date() })
+        submit(d.value, d.method, { device: 'Lecteur externe', fallbackMatricule: d.method === 'badge' })
+      } else if (e.key.length === 1) {
+        bufRef.current.text += e.key
+        if (e.key === ' ' || e.key === "'" || e.key === '/') e.preventDefault() // évite défilement / recherche rapide
+      }
+    }
+    window.addEventListener('keydown', onKey)
+    window.addEventListener('focus', onFocus)
+    window.addEventListener('blur', onBlur)
+    setFocused(document.hasFocus())
+    return () => { window.removeEventListener('keydown', onKey); window.removeEventListener('focus', onFocus); window.removeEventListener('blur', onBlur) }
+  }, [mode, submit])
+
+  function chooseMode(m: Mode) {
+    setMode(m)
+    if (defaultMode) localStorage.setItem(MODE_KEY, m)
+  }
+  function toggleDefault(on: boolean) {
+    setDefaultMode(on)
+    if (on) localStorage.setItem(MODE_KEY, 'reader'); else localStorage.removeItem(MODE_KEY)
+  }
   useEffect(() => { if (mode !== 'qr') { stopCamera(); setTimeout(() => inputRef.current?.focus(), 50) } }, [mode, stopCamera])
+  // focus du mode lecteur : on retire le focus des boutons pour que la touche Entrée du lecteur ne les « clique » pas
+  useEffect(() => { if (mode === 'reader') (document.activeElement as HTMLElement | null)?.blur() }, [mode])
 
   function onManual(e: FormEvent) {
     e.preventDefault()
     lastRef.current = { value: '', at: 0 } // la saisie manuelle n'est pas soumise à l'anti-rebond local
-    submit(manual, mode)
+    submit(manual, mode === 'reader' ? 'qr' : mode)
     setManual('')
   }
 
@@ -91,9 +149,9 @@ export function ScannerPage() {
       <PageHeader title="Scanner une carte" subtitle="Premier scan = arrivée, scan suivant = départ. Les doubles pointages sont bloqués automatiquement." />
       <div className="grid gap-4 lg:grid-cols-2">
         <Card>
-          <div className="mb-4 grid grid-cols-3 gap-2">
-            {([['qr', QrCode, 'QR code'], ['matricule', Hash, 'Matricule'], ['badge', CreditCard, 'Badge']] as const).map(([m, I, l]) => (
-              <button key={m} onClick={() => setMode(m)} className={`flex items-center justify-center gap-2 rounded-lg py-2 text-sm font-semibold ${mode === m ? 'bg-electric-600 text-white' : 'bg-slate-100 text-slate-600'}`}><I className="h-4 w-4" />{l}</button>
+          <div className="mb-4 grid grid-cols-2 gap-2 sm:grid-cols-4">
+            {([['qr', QrCode, 'QR code'], ['reader', ScanLine, 'Lecteur'], ['matricule', Hash, 'Matricule'], ['badge', CreditCard, 'Badge']] as const).map(([m, I, l]) => (
+              <button key={m} onClick={() => chooseMode(m)} aria-pressed={mode === m} title={m === 'reader' ? 'Lecteur QR externe, filaire USB ou sans fil' : undefined} className={`flex items-center justify-center gap-2 rounded-lg py-2 text-sm font-semibold ${mode === m ? 'bg-electric-600 text-white' : 'bg-slate-100 text-slate-600'}`}><I className="h-4 w-4" />{l}</button>
             ))}
           </div>
           {mode === 'qr' ? (
@@ -111,6 +169,8 @@ export function ScannerPage() {
                 <Button type="submit" loading={busy}>Valider</Button>
               </form>
             </div>
+          ) : mode === 'reader' ? (
+            <ReaderPanel focused={focused} busy={busy} lastCode={lastCode} defaultMode={defaultMode} onDefault={toggleDefault} />
           ) : (
             <form onSubmit={onManual} className="space-y-3">
               <label className="label" htmlFor="manual">{mode === 'matricule' ? 'Numéro matricule' : 'Code du badge (lecteur RFID / code-barres)'}</label>
@@ -157,6 +217,58 @@ export function ScannerPage() {
           )}
         </div>
       </div>
+    </div>
+  )
+}
+
+function ReaderPanel({ focused, busy, lastCode, defaultMode, onDefault }: {
+  focused: boolean; busy: boolean; lastCode: { raw: string; value: string; fixed: boolean; at: Date } | null; defaultMode: boolean; onDefault: (on: boolean) => void
+}) {
+  return (
+    <div className="space-y-4">
+      <div role="status" aria-label="État du lecteur" onClick={() => window.focus()}
+        className={`flex items-center gap-3 rounded-2xl border-2 p-4 ${focused ? 'border-emerald-300 bg-emerald-50 text-emerald-800' : 'cursor-pointer border-amber-300 bg-amber-50 text-amber-800'}`}>
+        <span className="relative flex h-3.5 w-3.5 shrink-0">
+          {focused && <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-emerald-400 opacity-60" />}
+          <span className={`relative inline-flex h-3.5 w-3.5 rounded-full ${focused ? 'bg-emerald-500' : 'bg-amber-500'}`} />
+        </span>
+        <div>
+          <div className="font-semibold">{busy ? 'Enregistrement…' : focused ? 'Prêt : scannez une carte avec le lecteur' : 'En pause : cliquez ici pour réactiver la réception'}</div>
+          <div className="text-xs opacity-80">{focused ? 'Aucun clic nécessaire : chaque code lu est enregistré automatiquement.' : "La page doit être au premier plan pour recevoir les codes du lecteur."}</div>
+        </div>
+      </div>
+
+      <div className="rounded-xl bg-slate-50 p-3 text-sm">
+        <div className="text-xs font-semibold uppercase text-slate-500">Dernier code reçu</div>
+        {lastCode ? (
+          <div className="mt-1">
+            <span className="break-all font-mono text-navy-900" data-testid="reader-last">{lastCode.value.startsWith('SP1:') ? `QR SMART PRESENCE (…${lastCode.value.slice(-6)})` : lastCode.value}</span>
+            <span className="ml-2 text-xs text-slate-500">à {lastCode.at.toLocaleTimeString('fr-FR')}</span>
+            {lastCode.fixed && <p className="mt-1 text-xs text-amber-700">Code corrigé automatiquement : le lecteur est réglé en clavier QWERTY alors que l'ordinateur est en AZERTY. Pour éviter la correction, réglez le lecteur sur « clavier français » (voir sa notice).</p>}
+          </div>
+        ) : <p className="mt-1 text-slate-500">Rien pour l'instant. Scannez une carte pour tester le lecteur.</p>}
+      </div>
+
+      <details className="rounded-xl border border-slate-200 p-3 text-sm text-slate-700" open={!lastCode}>
+        <summary className="cursor-pointer font-semibold text-navy-900">Brancher un lecteur QR (filaire ou sans fil)</summary>
+        <ul className="mt-3 space-y-3">
+          <li className="flex gap-3"><Usb className="mt-0.5 h-5 w-5 shrink-0 text-electric-600" /><span><b>Filaire USB</b> : branchez le lecteur sur l'ordinateur ou la tablette (adaptateur USB-C / OTG pour un téléphone). Aucun pilote à installer.</span></li>
+          <li className="flex gap-3"><Radio className="mt-0.5 h-5 w-5 shrink-0 text-electric-600" /><span><b>Sans fil 2,4 GHz</b> : branchez le petit récepteur USB (dongle) fourni, puis allumez le lecteur. Il est appairé d'usine ; sinon, scannez le code « appairage » de sa notice.</span></li>
+          <li className="flex gap-3"><Bluetooth className="mt-0.5 h-5 w-5 shrink-0 text-electric-600" /><span><b>Bluetooth</b> : mettez le lecteur en mode <b>HID / clavier</b> (code à scanner dans sa notice), puis appairez-le dans les réglages Bluetooth de l'appareil, comme un clavier.</span></li>
+        </ul>
+        <p className="mt-3 font-semibold text-navy-900">Réglages conseillés du lecteur</p>
+        <ul className="mt-1 list-disc space-y-1 pl-5 text-xs text-slate-600">
+          <li>Suffixe : <b>Entrée</b> (CR), réglage d'usine de la plupart des lecteurs.</li>
+          <li>Langue du clavier : <b>français (AZERTY)</b> si l'ordinateur est en français. Sinon SMART PRESENCE corrige automatiquement les cartes QR.</li>
+          <li>Codes lus : QR code (cartes SMART PRESENCE), et si besoin code-barres du matricule ou badge.</li>
+        </ul>
+        <p className="mt-2 text-xs text-slate-500">Compatible avec tout lecteur qui fonctionne « comme un clavier » : USB, dongle sans fil, Bluetooth HID. Les lecteurs en mode « port série / COM » ne sont pas pris en charge : passez-les en mode clavier.</p>
+      </details>
+
+      <label className="flex items-center gap-2 text-sm text-slate-700">
+        <input type="checkbox" className="h-4 w-4 rounded border-slate-300" checked={defaultMode} onChange={(e) => onDefault(e.target.checked)} />
+        Ouvrir directement le mode « Lecteur » sur cet appareil (poste d'accueil)
+      </label>
     </div>
   )
 }

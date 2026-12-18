@@ -322,6 +322,46 @@ const kinshasaNow = (offsetMin = 0) => sql(`select to_char((now() at time zone '
   assert(sql(`select coalesce(check_out::text,'null') from attendance where person_id=(select id from people where org_id='${orgId}' and last_name='Mukendi')`) === 'null', 'présence non rouverte')
   ok('pointage à tout moment : une personne qui revient après son départ est acceptée (présence rouverte)')
 
+  // Lecteur QR externe (USB / sans fil) : il « tape » le code puis Entrée, sans clic dans un champ
+  const qwertyToAzerty = (str) => {
+    const m = { '1': '&', '2': 'é', '3': '"', '4': "'", '5': '(', '6': '-', '7': 'è', '8': '_', '9': 'ç', '0': 'à', ':': 'M', a: 'q', q: 'a', w: 'z', z: 'w' }
+    return [...str].map((c) => m[c] ?? c).join('')
+  }
+  const readerType = async (text) => { await page.keyboard.type(text, { delay: 8 }); await page.keyboard.press('Enter') }
+  await page.getByRole('button', { name: 'Lecteur' }).click()
+  await page.getByText('Prêt : scannez une carte avec le lecteur').waitFor()
+  sql(`update attendance set check_in = now() - interval '40 minutes', check_out = null where person_id=(select id from people where org_id='${orgId}' and last_name='Mukendi')`)
+  await readerType('SP1:' + sql(`select qr_token from people where org_id='${orgId}' and last_name='Mukendi'`))
+  await page.getByText('Départ enregistré').waitFor()
+  await page.getByTestId('reader-last').getByText(/QR SMART PRESENCE/).waitFor()
+  // Lecteur réglé en QWERTY sur un poste AZERTY : « SP1:3fa… » arrive en « SP&M"fq… » et est corrigé
+  sql(`update attendance set check_in = now() - interval '40 minutes', check_out = null where person_id=(select id from people where org_id='${orgId}' and last_name='Kasongo')`)
+  const kasTok = sql(`select qr_token from people where org_id='${orgId}' and last_name='Kasongo'`)
+  const garbled = qwertyToAzerty('SP1:' + kasTok)
+  assert(garbled !== 'SP1:' + kasTok, 'jeton sans caractère sensible au clavier (test non probant)')
+  // Envoi d'événements clavier réels (keydown) comme le ferait le lecteur sur un poste AZERTY
+  await page.evaluate(async (text) => {
+    for (const key of [...text, 'Enter']) {
+      document.body.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true }))
+      await new Promise((r) => setTimeout(r, 4))
+    }
+  }, garbled)
+  await page.locator('[role=status]', { hasText: 'Kasongo' }).getByText('Départ enregistré').waitFor()
+  await page.getByText('Code corrigé automatiquement').waitFor()
+  // Code-barres du matricule lu par le même lecteur (repli badge -> matricule)
+  await page.waitForTimeout(300)
+  await readerType(sql(`select matricule from people where org_id='${orgId}' and last_name='Ilunga'`))
+  await page.locator('[role=status]', { hasText: 'Ilunga Patrick' }).waitFor()
+  await readerType('CODE-INCONNU-123')
+  await page.getByText('Carte ou identifiant inconnu').waitFor()
+  // Poste d'accueil : le mode Lecteur s'ouvre directement
+  await page.getByLabel(/Ouvrir directement le mode « Lecteur »/).check()
+  await page.reload()
+  assert(await page.getByRole('button', { name: 'Lecteur' }).getAttribute('aria-pressed') === 'true', 'mode Lecteur non mémorisé')
+  await page.getByLabel(/Ouvrir directement le mode « Lecteur »/).uncheck()
+  await page.screenshot({ path: path.join(SHOTS, '12-lecteur-externe.png') })
+  ok('lecteur QR externe (USB / sans fil) : réception sans clic, QR, correction clavier QWERTY→AZERTY, code-barres matricule, code inconnu refusé, mode mémorisé sur le poste')
+
   // Feuille de présence mensuelle
   await page.goto(BASE + '/reports')
   await page.getByRole('tab', { name: 'Feuille mensuelle' }).click()
