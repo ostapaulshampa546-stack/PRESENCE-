@@ -289,6 +289,49 @@ end $$;
 select pg_temp.check((public.record_scan((select v from ids where k = 'org1'), (select qr_token from public.people where id = (select v from ids where k = 'p_kabila')), 'qr')) -> 'person' ->> 'parent_phone' = '+243 970 000 001',
   'le résultat du scan contient le WhatsApp du parent');
 
+-- ---------------- Mode hors-ligne du scanner
+reset role;
+update public.organizations set member_limit = 100 where id = (select v from ids where k = 'org1');
+set local role authenticated;
+select pg_temp.as_user('00000000-0000-0000-0000-0000000000a1');
+insert into public.people (org_id, kind, last_name, first_name, unit_id)
+select (select v from ids where k = 'org1'), 'pupil', n.l, n.f, (select v from ids where k = 'unit1')
+from (values ('Horsligne', 'Paul'), ('Reseau', 'Marie')) n(l, f);
+insert into ids select 'p_off', id from public.people where last_name = 'Horsligne';
+insert into ids select 'p_res', id from public.people where last_name = 'Reseau';
+insert into ids values ('c1', '11111111-1111-4111-8111-111111111111'), ('c2', '22222222-2222-4222-8222-222222222222');
+select pg_temp.check((public.record_scan((select v from ids where k = 'org1'), (select qr_token from public.people where id = (select v from ids where k = 'p_off')), 'qr', 'test',
+  now() - interval '20 minutes', (select v from ids where k = 'c1'))) ->> 'result' = 'check_in', 'hors-ligne : scan synchronisé accepté');
+select pg_temp.check((select check_in from public.attendance where person_id = (select v from ids where k = 'p_off')) = now() - interval '20 minutes',
+  'hors-ligne : heure réelle du scan conservée (pas l''heure de synchronisation)');
+select pg_temp.check((select offline and created_at = now() - interval '20 minutes' from public.scan_events where client_id = (select v from ids where k = 'c1')),
+  'hors-ligne : scan marqué « hors-ligne » dans le journal, à son heure réelle');
+select pg_temp.check((public.record_scan((select v from ids where k = 'org1'), (select qr_token from public.people where id = (select v from ids where k = 'p_off')), 'qr', 'test',
+  now() - interval '20 minutes', (select v from ids where k = 'c1'))) @> '{"result": "already_synced", "synced_result": "check_in", "ok": true}', 'hors-ligne : renvoi du même scan reconnu (avec son résultat d''origine)');
+select pg_temp.check((select count(*) from public.scan_events where client_id = (select v from ids where k = 'c1')) = 1
+  and (select count(*) from public.attendance where person_id = (select v from ids where k = 'p_off')) = 1, 'hors-ligne : aucun double comptage après renvoi');
+do $$ begin
+  perform public.record_scan((select v from ids where k = 'org1'), (select qr_token from public.people where id = (select v from ids where k = 'p_res')), 'qr', 'test', now() + interval '1 hour', gen_random_uuid());
+  raise exception 'ÉCHEC : scan daté dans le futur accepté';
+exception when invalid_parameter_value then raise notice 'OK : hors-ligne : heure future refusée';
+end $$;
+do $$ begin
+  perform public.record_scan((select v from ids where k = 'org1'), (select qr_token from public.people where id = (select v from ids where k = 'p_res')), 'qr', 'test', now() - interval '4 days', gen_random_uuid());
+  raise exception 'ÉCHEC : scan de plus de 72 h accepté';
+exception when invalid_parameter_value then raise notice 'OK : hors-ligne : antidatage de plus de 72 h refusé';
+end $$;
+-- Arrivée enregistrée en ligne maintenant (retard ~30 min), puis un scan hors-ligne plus ancien arrive : l'arrivée est corrigée
+select pg_temp.check((public.record_scan((select v from ids where k = 'org1'), (select qr_token from public.people where id = (select v from ids where k = 'p_res')), 'qr')) ->> 'status' = 'late', 'hors-ligne : arrivée en ligne en retard');
+select pg_temp.check((public.record_scan((select v from ids where k = 'org1'), (select qr_token from public.people where id = (select v from ids where k = 'p_res')), 'qr', 'test',
+  now() - interval '25 minutes', (select v from ids where k = 'c2'))) ->> 'result' = 'check_in', 'hors-ligne : scan antérieur accepté comme arrivée');
+select pg_temp.check((select status = 'present' and late_minutes = 0 and check_in = now() - interval '25 minutes' and check_out is null from public.attendance where person_id = (select v from ids where k = 'p_res')),
+  'hors-ligne : arrivée corrigée à l''heure la plus ancienne, retard recalculé (dans la tolérance)');
+select pg_temp.check((public.record_scan((select v from ids where k = 'org1'), 'carte-inconnue', 'badge', 'test', now() - interval '5 minutes', '33333333-3333-4333-8333-333333333333')) ->> 'result' = 'unknown'
+  and (public.record_scan((select v from ids where k = 'org1'), 'carte-inconnue', 'badge', 'test', now() - interval '5 minutes', '33333333-3333-4333-8333-333333333333')) ->> 'result' = 'already_synced',
+  'hors-ligne : carte inconnue refusée une seule fois');
+reset role;
+set local role authenticated;
+
 -- Anonyme : aucun accès, sauf la vue parent avec le bon jeton
 reset role;
 select set_config('request.jwt.claims', '{"role":"anon"}', true), set_config('request.jwt.claim.sub', '', true);

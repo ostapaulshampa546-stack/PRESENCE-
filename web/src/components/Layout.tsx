@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { NavLink, Outlet, useNavigate } from 'react-router-dom'
 import {
   LayoutDashboard, Users, Network, Clock, ScanLine, IdCard, ClipboardList, FileCheck2, BarChart3, Sparkles,
@@ -97,6 +97,7 @@ export function Layout() {
           <span className="w-6">{open && <X className="h-6 w-6" />}</span>
         </header>
         <main className="flex-1 overflow-y-auto p-4 pb-24 sm:p-6 lg:pb-6">
+          <OfflineBanner />
           <div className="mx-auto max-w-7xl"><Outlet /></div>
         </main>
         <nav className="no-print fixed inset-x-0 bottom-0 z-30 flex border-t border-slate-200 bg-white lg:hidden">
@@ -108,6 +109,22 @@ export function Layout() {
           <button onClick={() => setOpen(true)} className="flex flex-1 flex-col items-center gap-0.5 py-2 text-[11px] text-slate-500"><Menu className="h-5 w-5" /> Plus</button>
         </nav>
       </div>
+    </div>
+  )
+}
+
+/** Bandeau affiché quand l'appareil n'a plus de réseau. */
+function OfflineBanner() {
+  const [online, setOnline] = useState(() => navigator.onLine)
+  useEffect(() => {
+    const on = () => setOnline(true), off = () => setOnline(false)
+    window.addEventListener('online', on); window.addEventListener('offline', off)
+    return () => { window.removeEventListener('online', on); window.removeEventListener('offline', off) }
+  }, [])
+  if (online) return null
+  return (
+    <div role="status" className="no-print mx-auto mb-4 max-w-7xl rounded-xl border border-sky-300 bg-sky-50 px-4 py-2 text-sm text-sky-800">
+      <b>Pas de connexion internet.</b> Le <NavLink to="/scan" className="font-semibold underline">scanner</NavLink> continue de fonctionner : les pointages sont gardés sur cet appareil et envoyés automatiquement au retour du réseau. Les autres pages ont besoin du réseau.
     </div>
   )
 }

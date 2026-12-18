@@ -13,6 +13,7 @@ tableaux de bord en temps réel, justifications, congés, rapports et assistant 
 | **Multi-tenant** | Chaque organisation crée son compte et son espace. Isolation stricte par **Row Level Security** PostgreSQL (vérifiée par des tests). |
 | **Types d'organisation** | École (classes, sections, options, cycles), Université (facultés, départements, promotions, cours), Entreprise (départements, services, responsables hiérarchiques). Le vocabulaire de l'interface s'adapte. |
 | **Pointage** | Caméra (QR), lecteur externe, matricule, badge RFID/code-barres (lecteur USB en mode clavier). 1er scan = arrivée, scan suivant = départ. Calcul automatique des **retards**, **départs anticipés** et **heures supplémentaires** selon l'horaire applicable. |
+| **Mode hors-ligne** | Sans réseau, le scanner continue : chaque scan (caméra, lecteur, matricule, badge) est gardé sur l'appareil avec son **heure exacte**, le nom de l'élève s'affiche grâce à un annuaire local (jetons QR et badges stockés uniquement en empreinte SHA-256), les doubles scans sont bloqués localement. Au retour du réseau, envoi automatique dans l'ordre ; le serveur enregistre l'heure réelle du scan, refuse l'heure future et les scans de plus de 72 h, et un **identifiant unique par scan** empêche tout double comptage même si une réponse se perd. L'application se rouvre sans réseau (service worker) une fois visitée en ligne. |
 | **Anti-fraude** | QR code = jeton secret aléatoire (≠ matricule), régénérable en cas de perte. Intervalle anti-double pointage configurable, verrou transactionnel par personne, **journal de toutes les tentatives** (y compris refusées). Le pointage est exécuté côté serveur (fonction SQL), jamais par le navigateur. |
 | **Membres** | Élèves, étudiants, enseignants, professeurs, employés : fiche complète, photo, archivage, recherche, filtres, export Excel (CSV). **Génération des matricules** (ex. `1P-001/26-27`). |
 | **Cartes** | Cartes recto/verso avec photo et QR code, impression en lot ou à l'unité, téléchargement du QR. |
@@ -87,7 +88,7 @@ Sans clé, l'interface affiche un message clair et l'analyse automatique reste d
 ## Tests
 
 ```bash
-# Sécurité (isolation multi-tenant, rôles) et logique de pointage — 68 vérifications
+# Sécurité (isolation multi-tenant, rôles) et logique de pointage — 79 vérifications
 psql "postgresql://postgres:postgres@127.0.0.1:54322/postgres" -v ON_ERROR_STOP=1 -f supabase/tests/security_and_logic.sql
 
 # Parcours complet dans un vrai navigateur — 24 étapes (nécessite `supabase start` et `npm run dev`)
@@ -98,6 +99,10 @@ node web/e2e/e2e.cjs
 # correction manuelle, colonnes Présent / Absent, impression, retour après départ, feuille mensuelle, samedi facultatif, lecteur QR externe (USB / sans fil), fiche de présence après scan, suivi parent WhatsApp (page publique, lien révocable), justificatif PDF + refus, mot de passe oublié (e-mail lu
 # dans Mailpit, http://127.0.0.1:54324), multi-organisation, super admin, université, entreprise
 node web/e2e/e2e-extended.cjs
+
+# Mode hors-ligne — 6 étapes, sur la version de production (service worker actif)
+npm --prefix web run build && (cd web && npx vite preview --port 4173 --strictPort) &
+node web/e2e/e2e-offline.cjs
 
 # Typage + build de production
 cd web && npm run build
@@ -119,4 +124,4 @@ cd web && npm run build
 - **Export Excel** au format CSV (s'ouvre dans Excel) ; export PDF via l'impression du navigateur.
 - **Assistant IA** : les cas d'erreur ont été testés (clé absente, clé invalide, accès à une autre organisation) ; une réponse complète n'a pas pu être testée ici faute de clé API.
 - **Suivi parent** : les messages WhatsApp sont préparés (liens `wa.me` vérifiés par les tests) mais l'envoi lui-même est fait par une personne de l'école, depuis son téléphone ; pas d'envoi automatique (cela nécessiterait l'API WhatsApp Business, payante).
-- **Mode hors-ligne** du scanner (file d'attente des pointages sans réseau) : non implémenté.
+- **Mode hors-ligne** : réservé au scanner (les autres pages ont besoin du réseau). L'appareil doit avoir ouvert l'application une fois avec du réseau. Testé dans Chromium (coupure réseau simulée), pas encore sur un vrai téléphone en zone sans couverture.

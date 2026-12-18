@@ -205,14 +205,14 @@ isOneToOne: false
                   ]
                 },"scan_events": {
                   Row: {
-                    "created_at": string,"device_info": string | null,"id": number,"method": Database["public"]['Enums']["scan_method"],"org_id": string,"person_id": string | null,"result": string,"scanned_by": string | null,"scanned_value": string | null
+                    "client_id": string | null,"created_at": string,"device_info": string | null,"id": number,"method": Database["public"]['Enums']["scan_method"],"offline": boolean,"org_id": string,"person_id": string | null,"result": string,"scanned_by": string | null,"scanned_value": string | null
                   }
                   ComputedFields: never
                   Insert: {
-                    "created_at"?: string,"device_info"?: string | null,"id"?: never,"method": Database["public"]['Enums']["scan_method"],"org_id": string,"person_id"?: string | null,"result": string,"scanned_by"?: string | null,"scanned_value"?: string | null
+                    "client_id"?: string | null,"created_at"?: string,"device_info"?: string | null,"id"?: never,"method": Database["public"]['Enums']["scan_method"],"offline"?: boolean,"org_id": string,"person_id"?: string | null,"result": string,"scanned_by"?: string | null,"scanned_value"?: string | null
                   }
                   Update: {
-                    "created_at"?: string,"device_info"?: string | null,"id"?: never,"method"?: Database["public"]['Enums']["scan_method"],"org_id"?: string,"person_id"?: string | null,"result"?: string,"scanned_by"?: string | null,"scanned_value"?: string | null
+                    "client_id"?: string | null,"created_at"?: string,"device_info"?: string | null,"id"?: never,"method"?: Database["public"]['Enums']["scan_method"],"offline"?: boolean,"org_id"?: string,"person_id"?: string | null,"result"?: string,"scanned_by"?: string | null,"scanned_value"?: string | null
                   }
                   Relationships: [
                     {
@@ -349,7 +349,7 @@ isOneToOne: false
 { Args: Record<PropertyKey, never>; Returns: Json
                            },
 "record_scan":
-{ Args: { "p_device"?: string,"p_method"?: Database["public"]['Enums']["scan_method"],"p_org": string,"p_value": string }; Returns: Json
+{ Args: { "p_at"?: string,"p_client_id"?: string,"p_device"?: string,"p_method"?: Database["public"]['Enums']["scan_method"],"p_org": string,"p_value": string }; Returns: Json
                            },
 "regenerate_parent_link":
 { Args: { "p_person": string }; Returns: string

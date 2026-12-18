@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
-import { Camera, CameraOff, CheckCircle2, AlertTriangle, XCircle, Hash, CreditCard, QrCode, RotateCcw, ScanLine, Usb, Bluetooth, Radio, MessageCircle } from 'lucide-react'
+import { Camera, CameraOff, CheckCircle2, AlertTriangle, XCircle, Hash, CreditCard, QrCode, RotateCcw, ScanLine, Usb, Bluetooth, Radio, MessageCircle, WifiOff, Wifi, CloudUpload, Trash2 } from 'lucide-react'
 import { supabase, errorMessage } from '../lib/supabase'
 import { useOrg } from '../context/AuthContext'
-import { Avatar, Button, Card, PageHeader } from '../components/ui'
+import { Avatar, Button, Card, PageHeader, useToast } from '../components/ui'
 import { fmtTime } from '../lib/format'
 import { Link } from 'react-router-dom'
 import { decodeReaderInput } from '../lib/reader'
+import { enqueue, isNetworkError, loadQueue, lookupOffline, onQueueChange, refreshRoster, removeQueued, rosterInfo, syncQueue, type QueuedScan, type SyncedScan } from '../lib/offline'
 import { parentMessage, waLink, waNumber, type ParentEvent } from '../lib/parents'
 
 type ScanResult = {
@@ -44,6 +45,37 @@ export function ScannerPage() {
   const lastRef = useRef<{ value: string; at: number }>({ value: '', at: 0 })
   const busyRef = useRef(false)
   const inputRef = useRef<HTMLInputElement>(null)
+  const toast = useToast()
+  const [online, setOnline] = useState(() => navigator.onLine)
+  const [queue, setQueue] = useState<QueuedScan[]>(() => loadQueue(org.id))
+  const [syncLog, setSyncLog] = useState<SyncedScan[]>([])
+  const [syncing, setSyncing] = useState(false)
+  const [roster, setRoster] = useState(() => rosterInfo(org.id))
+
+  const runSync = useCallback(async () => {
+    if (!navigator.onLine || !loadQueue(org.id).some((x) => !x.error)) return
+    setSyncing(true)
+    const r = await syncQueue(org.id)
+    setSyncing(false)
+    if (r.synced.length) {
+      setSyncLog((l) => [...r.synced, ...l].slice(0, 20))
+      const refused = r.synced.filter((x) => !x.ok).length
+      toast(refused ? 'info' : 'success', `${r.synced.length} pointage(s) hors-ligne envoyé(s)${refused ? ` dont ${refused} refusé(s)` : ''}${r.remaining ? ` · ${r.remaining} en attente` : ''}`)
+    }
+  }, [org.id, toast])
+
+  useEffect(() => {
+    setQueue(loadQueue(org.id))
+    const offQ = onQueueChange(() => setQueue(loadQueue(org.id)))
+    const goOnline = () => { setOnline(true); runSync(); refreshRoster(org.id).then(() => setRoster(rosterInfo(org.id))) }
+    const goOffline = () => setOnline(false)
+    window.addEventListener('online', goOnline)
+    window.addEventListener('offline', goOffline)
+    // Annuaire hors-ligne à jour + envoi de ce qui attend, puis nouvelle tentative régulière
+    if (navigator.onLine) { refreshRoster(org.id).then(() => setRoster(rosterInfo(org.id))); runSync() }
+    const t = setInterval(runSync, 20000)
+    return () => { offQ(); window.removeEventListener('online', goOnline); window.removeEventListener('offline', goOffline); clearInterval(t) }
+  }, [org.id, runSync])
 
   const submit = useCallback(async (value: string, method: Method, opts: { device?: string; fallbackMatricule?: boolean } = {}) => {
     const v = value.trim()
@@ -52,11 +84,40 @@ export function ScannerPage() {
     if (lastRef.current.value === v && Date.now() - lastRef.current.at < 4000) return
     lastRef.current = { value: v, at: Date.now() }
     busyRef.current = true; setBusy(true); setError('')
+    const scannedAt = new Date()
+    // Identifiant unique du scan, même en ligne : si la réponse se perd, le renvoi n'est pas compté deux fois
+    const clientId = crypto.randomUUID()
+    const fallbackId = opts.fallbackMatricule ? crypto.randomUUID() : undefined
     const device = `${opts.device ? opts.device + ' · ' : ''}${navigator.userAgent}`.slice(0, 120)
-    let { data, error } = await supabase.rpc('record_scan', { p_org: org.id, p_value: v, p_method: method, p_device: device })
+    // Sans réseau : le scan est gardé sur l'appareil avec son heure réelle, puis envoyé automatiquement
+    const recordOffline = async () => {
+      const { person, method: m } = await lookupOffline(org.id, v, method, !!opts.fallbackMatricule)
+      const key = person?.id ?? `${m}:${v.toUpperCase()}`
+      const recent = loadQueue(org.id).find((x) => (x.personId ?? `${x.method}:${x.value.toUpperCase()}`) === key
+        && scannedAt.getTime() - Date.parse(x.at) < org.min_scan_interval_minutes * 60000)
+      const p = person ? { id: person.id, name: person.name, matricule: null, photo_path: null, unit: person.unit } : undefined
+      let r: ScanResult
+      if (recent) {
+        r = { ok: false, result: 'duplicate', person: p, message: `Double pointage refusé : déjà enregistré hors-ligne à ${fmtTime(recent.at, org.timezone)}` }
+      } else {
+        enqueue(org.id, { id: m === method ? clientId : fallbackId, value: v, method: m, device: device.slice(0, 100) + ' · hors-ligne', at: scannedAt.toISOString(), name: person?.name, personId: person?.id,
+          fallbackId: m === 'badge' ? fallbackId : undefined })
+        r = person
+          ? { ok: true, result: 'queued', person: p, message: `Enregistré hors-ligne à ${fmtTime(scannedAt.toISOString(), org.timezone)} : envoi automatique dès le retour du réseau` }
+          : { ok: false, result: 'queued', message: "Code absent de l'annuaire hors-ligne de cet appareil : gardé en attente, il sera vérifié au retour du réseau" }
+      }
+      busyRef.current = false; setBusy(false)
+      setResult(r)
+      setHistory((h) => [{ ...r, at: scannedAt }, ...h].slice(0, 10))
+      beep(r.ok)
+    }
+    if (!navigator.onLine) return recordOffline()
+    let { data, error } = await supabase.rpc('record_scan', { p_org: org.id, p_value: v, p_method: method, p_device: device, p_client_id: clientId })
+    if (error && isNetworkError(error)) return recordOffline()
     // Lecteur externe : un code inconnu comme badge est essayé comme matricule (code-barres du matricule)
     if (!error && opts.fallbackMatricule && (data as unknown as ScanResult)?.result === 'unknown') {
-      ({ data, error } = await supabase.rpc('record_scan', { p_org: org.id, p_value: v, p_method: 'matricule', p_device: device }))
+      ({ data, error } = await supabase.rpc('record_scan', { p_org: org.id, p_value: v, p_method: 'matricule', p_device: device, p_client_id: fallbackId }))
+      if (error && isNetworkError(error)) return recordOffline()
     }
     busyRef.current = false; setBusy(false)
     if (error) { setError(errorMessage(error)); beep(false); return }
@@ -64,7 +125,7 @@ export function ScannerPage() {
     setResult(r)
     setHistory((h) => [{ ...r, at: new Date() }, ...h].slice(0, 10))
     beep(r.ok)
-  }, [org.id])
+  }, [org.id, org.min_scan_interval_minutes, org.timezone])
 
   const stopCamera = useCallback(async () => {
     const s = scannerRef.current
@@ -142,9 +203,9 @@ export function ScannerPage() {
     setManual('')
   }
 
-  const tone = !result ? '' : result.ok ? (result.status === 'late' && result.result === 'check_in' ? 'amber' : 'green') : result.result === 'duplicate' || result.result === 'already_completed' ? 'amber' : 'red'
-  const toneCls = { green: 'bg-emerald-50 border-emerald-300 text-emerald-800', amber: 'bg-amber-50 border-amber-300 text-amber-800', red: 'bg-rose-50 border-rose-300 text-rose-800', '': '' }[tone]
-  const Icon = tone === 'green' ? CheckCircle2 : tone === 'amber' ? AlertTriangle : XCircle
+  const tone = !result ? '' : result.result === 'queued' ? (result.ok ? 'blue' : 'amber') : result.ok ? (result.status === 'late' && result.result === 'check_in' ? 'amber' : 'green') : result.result === 'duplicate' || result.result === 'already_completed' ? 'amber' : 'red'
+  const toneCls = { blue: 'bg-sky-50 border-sky-300 text-sky-800', green: 'bg-emerald-50 border-emerald-300 text-emerald-800', amber: 'bg-amber-50 border-amber-300 text-amber-800', red: 'bg-rose-50 border-rose-300 text-rose-800', '': '' }[tone]
+  const Icon = tone === 'blue' ? WifiOff : tone === 'green' ? CheckCircle2 : tone === 'amber' ? AlertTriangle : XCircle
 
   return (
     <div>
@@ -185,12 +246,14 @@ export function ScannerPage() {
         </Card>
 
         <div className="space-y-4">
+          <OfflinePanel online={online} queue={queue} syncing={syncing} syncLog={syncLog} roster={roster} timezone={org.timezone}
+            onSync={runSync} onRemove={(id) => removeQueued(org.id, id)} />
           {result ? (
             <div className={`rounded-2xl border-2 p-5 ${toneCls}`} role="status" aria-live="polite">
               <div className="flex items-center gap-4">
                 {result.person ? <Avatar path={result.person.photo_path} name={result.person.name} size={72} /> : <Icon className="h-14 w-14" />}
                 <div className="min-w-0">
-                  <div className="flex items-center gap-2 text-xl font-bold"><Icon className="h-6 w-6 shrink-0" /> {result.result === 'check_in' ? (result.status === 'late' ? 'En retard' : 'Présent(e)') : result.result === 'check_out' ? 'Départ' : result.result === 'return' ? 'Retour' : 'Refusé'}</div>
+                  <div className="flex items-center gap-2 text-xl font-bold"><Icon className="h-6 w-6 shrink-0" /> {result.result === 'check_in' ? (result.status === 'late' ? 'En retard' : 'Présent(e)') : result.result === 'check_out' ? 'Départ' : result.result === 'return' ? 'Retour' : result.result === 'queued' ? 'Hors-ligne : en attente' : 'Refusé'}</div>
                   {result.person && <div className="truncate text-lg font-semibold">{result.person.name}</div>}
                   {result.person?.unit && <div className="text-sm">{result.person.unit}{result.person.matricule ? ` · ${result.person.matricule}` : ''}</div>}
                 </div>
@@ -199,7 +262,7 @@ export function ScannerPage() {
               {(result.check_in || result.check_out) && (
                 <p className="mt-1 text-sm">Arrivée : {fmtTime(result.check_in, org.timezone)} · Départ : {fmtTime(result.check_out, org.timezone)}{result.schedule ? ` · ${result.schedule}` : ''}</p>
               )}
-              {result.person && (
+              {result.person && result.result !== 'queued' && !(result.result === 'duplicate' && !navigator.onLine) && (
                 <div className="mt-4 flex flex-wrap gap-2">
                   <Link to={`/people/${result.person.id}`} className="inline-flex items-center gap-1.5 rounded-lg bg-navy-900 px-3 py-2 text-sm font-semibold text-white hover:bg-navy-800">Ouvrir sa fiche de présence</Link>
                   <Link to={`/attendance?focus=${result.person.id}`} className="inline-flex items-center gap-1.5 rounded-lg border border-current/30 bg-white/70 px-3 py-2 text-sm font-semibold hover:bg-white">Voir dans le tableau</Link>
@@ -227,7 +290,7 @@ export function ScannerPage() {
                 {history.map((h, i) => (
                   <li key={i} className="flex justify-between gap-2 py-1.5">
                     <span className="truncate">{h.person?.name ?? 'Inconnu'}</span>
-                    <span className={h.ok ? 'text-emerald-600' : 'text-rose-600'}>{h.result === 'check_in' ? 'Arrivée' : h.result === 'check_out' ? 'Départ' : h.result === 'return' ? 'Retour' : 'Refusé'} · {h.at.toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' })}</span>
+                    <span className={h.result === 'queued' ? 'text-sky-700' : h.ok ? 'text-emerald-600' : 'text-rose-600'}>{h.result === 'check_in' ? 'Arrivée' : h.result === 'check_out' ? 'Départ' : h.result === 'return' ? 'Retour' : h.result === 'queued' ? 'En attente (hors-ligne)' : h.result === 'duplicate' ? 'Doublon' : 'Refusé'} · {fmtTime(h.at.toISOString(), org.timezone)}</span>
                   </li>
                 ))}
               </ul>
@@ -288,5 +351,53 @@ function ReaderPanel({ focused, busy, lastCode, defaultMode, onDefault }: {
         Ouvrir directement le mode « Lecteur » sur cet appareil (poste d'accueil)
       </label>
     </div>
+  )
+}
+
+function OfflinePanel({ online, queue, syncing, syncLog, roster, timezone, onSync, onRemove }: {
+  online: boolean; queue: QueuedScan[]; syncing: boolean; syncLog: SyncedScan[]; roster: { count: number; updatedAt: string } | null
+  timezone: string; onSync: () => void; onRemove: (id: string) => void
+}) {
+  const pending = queue.filter((x) => !x.error)
+  const failed = queue.filter((x) => x.error)
+  return (
+    <section aria-label="Mode hors-ligne" data-testid="offline-panel" className={`rounded-2xl border p-4 text-sm ${online ? 'border-slate-200 bg-white' : 'border-sky-300 bg-sky-50'}`}>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex items-center gap-2 font-semibold">
+          {online ? <><Wifi className="h-4 w-4 text-emerald-600" /> <span className="text-navy-900">En ligne</span></> : <><WifiOff className="h-4 w-4 text-sky-700" /> <span className="text-sky-800">Hors-ligne : le scanner continue de fonctionner</span></>}
+        </div>
+        {pending.length > 0 && <span className="rounded-full bg-amber-100 px-2.5 py-0.5 text-xs font-semibold text-amber-800" data-testid="pending-count">{pending.length} en attente d'envoi</span>}
+      </div>
+      <p className="mt-1 text-xs text-slate-500">
+        {roster ? `Annuaire hors-ligne : ${roster.count} membre(s), mis à jour à ${fmtTime(roster.updatedAt, timezone)}.` : "Annuaire hors-ligne pas encore téléchargé (ouvrez cette page une fois avec du réseau)."}
+        {' '}Sans réseau, chaque scan est gardé sur cet appareil avec son heure exacte et envoyé automatiquement au retour de la connexion.
+      </p>
+      {pending.length > 0 && (
+        <div className="mt-3">
+          <ul className="max-h-40 space-y-1 overflow-auto" aria-label="Pointages en attente">
+            {pending.map((x) => <li key={x.id} className="flex justify-between gap-2 rounded bg-white/70 px-2 py-1"><span className="truncate">{x.name ?? x.value}</span><span className="shrink-0 text-slate-500">{fmtTime(x.at, timezone)}</span></li>)}
+          </ul>
+          <Button variant="secondary" className="mt-2 w-full" onClick={onSync} loading={syncing} disabled={!online}><CloudUpload className="h-4 w-4" /> Synchroniser maintenant</Button>
+        </div>
+      )}
+      {failed.length > 0 && (
+        <ul className="mt-3 space-y-1" aria-label="Pointages refusés">
+          {failed.map((x) => (
+            <li key={x.id} className="flex items-start justify-between gap-2 rounded bg-rose-50 px-2 py-1 text-rose-800">
+              <span><b>{x.name ?? x.value}</b> ({fmtTime(x.at, timezone)}) : {x.error}</span>
+              <button onClick={() => onRemove(x.id)} className="shrink-0 rounded p-1 hover:bg-rose-100" aria-label={`Retirer le pointage de ${x.name ?? x.value}`}><Trash2 className="h-4 w-4" /></button>
+            </li>
+          ))}
+        </ul>
+      )}
+      {syncLog.length > 0 && (
+        <details className="mt-3">
+          <summary className="cursor-pointer text-xs font-medium text-slate-600">Derniers envois ({syncLog.length})</summary>
+          <ul className="mt-1 space-y-1 text-xs" aria-label="Pointages envoyés">
+            {syncLog.map((x) => <li key={x.id} className={x.ok ? 'text-emerald-700' : 'text-amber-700'}>{fmtTime(x.at, timezone)} · {x.name ?? 'Code inconnu'} : {x.message}</li>)}
+          </ul>
+        </details>
+      )}
+    </section>
   )
 }
