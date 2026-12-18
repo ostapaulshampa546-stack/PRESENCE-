@@ -48,10 +48,22 @@ async function signup(page, name, email) {
   await page.getByLabel('Confirmer le mot de passe').fill(PWD)
   await page.getByRole('button', { name: 'Créer mon compte' }).click()
 }
-async function createOrg(page, typeLabel, name, { saturday = false } = {}) {
+async function createOrg(page, typeLabel, name, { saturday = false, location = false } = {}) {
   await page.waitForURL('**/onboarding')
   if (typeLabel) await page.getByRole('button', { name: typeLabel }).click()
   await page.getByPlaceholder('Ex. École Sainte Marie').fill(name)
+  if (location) {
+    // 26 provinces de la RDC ; la province propose son chef-lieu et règle le fuseau (est : UTC+2, ouest : UTC+1)
+    const prov = page.getByLabel('Province')
+    assert((await prov.locator('option').count()) === 27, '26 provinces attendues')
+    await prov.selectOption('Nord-Kivu')
+    assert(await page.getByLabel('Ville / localité').inputValue() === 'Goma', 'chef-lieu non proposé')
+    assert(await page.getByLabel('Fuseau horaire').inputValue() === 'Africa/Lubumbashi', 'fuseau de l\'est non appliqué')
+    await prov.selectOption('Kongo-Central')
+    assert(await page.getByLabel('Ville / localité').inputValue() === 'Matadi', 'chef-lieu non mis à jour')
+    assert(await page.getByLabel('Fuseau horaire').inputValue() === 'Africa/Kinshasa', 'fuseau de l\'ouest non appliqué')
+    await page.getByLabel('Ville / localité').fill('Boma')
+  }
   if (saturday) await page.getByRole('checkbox', { name: 'Ouvert le samedi' }).click()
   await page.getByRole('button', { name: "Enregistrer l'établissement" }).click()
   await page.waitForURL('**/structure')
@@ -677,6 +689,7 @@ const kinshasaNow = (offsetMin = 0) => sql(`select to_char((now() at time zone '
   // 12. Super administration depuis l'interface
   // =====================================================================
   sql(`insert into platform_admins (user_id) select id from auth.users where email='${ADMIN}' on conflict do nothing`)
+  sql(`update organizations set province = 'Haut-Katanga', city = 'Lubumbashi' where id='${orgId}'`)
   await page.reload()
   await page.getByRole('link', { name: 'Super administration' }).click()
   // Tarif et instructions de paiement (paiement direct, sans agrégateur)
@@ -686,6 +699,7 @@ const kinshasaNow = (offsetMin = 0) => sql(`select to_char((now() at time zone '
   await page.getByText('Tarif et instructions de paiement enregistrés').waitFor()
   const row = page.locator('tr', { hasText: ORG })
   await row.waitFor()
+  await row.getByTestId('org-place').getByText('Lubumbashi, Haut-Katanga').waitFor()
   // Paiement de 3 mois reçu en Mobile Money
   await row.getByRole('button', { name: 'Enregistrer un paiement' }).click()
   let pm = modal(page)
@@ -748,9 +762,10 @@ const kinshasaNow = (offsetMin = 0) => sql(`select to_char((now() at time zone '
   const U = await newPage(browser)
   const UNI = `doyen${stamp}@univ.test`
   await signup(U.page, 'Doyen Mbala', UNI)
-  await createOrg(U.page, /Université/, 'Université de Kinshasa — Test', { saturday: true })
+  await createOrg(U.page, /Université/, 'Université de Kinshasa — Test', { saturday: true, location: true })
   const uniId = sql(`select org_id from memberships m join auth.users u on u.id=m.user_id where u.email='${UNI}'`)
   assert(sql(`select working_days::text from organizations where id='${uniId}'`) === '{1,2,3,4,5,6}', 'samedi coché à la création non enregistré')
+  assert(sql(`select province || '|' || city || '|' || timezone from organizations where id='${uniId}'`) === 'Kongo-Central|Boma|Africa/Kinshasa', 'localisation non enregistrée')
   const addUnit = async (tab, name, code, parent) => {
     await U.page.getByRole('button', { name: new RegExp('^' + tab) }).click()
     await U.page.getByRole('button', { name: /Ajouter :/ }).click()

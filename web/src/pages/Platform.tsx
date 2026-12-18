@@ -1,15 +1,16 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react'
-import { Banknote, History, Save } from 'lucide-react'
+import { Banknote, History, MapPin, Save } from 'lucide-react'
 import { supabase, errorMessage } from '../lib/supabase'
 import { Alert, Badge, Button, Card, Field, Modal, PageHeader, Spinner, useToast } from '../components/ui'
 import { ORG_TYPE_LABELS, type OrgType } from '../lib/labels'
 import { fmtDate } from '../lib/format'
 import type { Enums } from '../lib/supabase'
+import { placeLabel } from '../lib/rdc'
 import { METHOD_LABELS, STATUS_CLASSES, STATUS_LABELS, daysLeft, money, type PaymentMethod, type SubPayment, type SubStatus } from '../lib/subscription'
 
 type Row = {
   id: string; name: string; type: OrgType; plan: Enums<'subscription_plan'>; subscription_status: SubStatus; member_limit: number
-  created_at: string; paid_until: string | null; trial_ends_at: string | null; people: number; users: number; scans_30d: number
+  created_at: string; province: string | null; city: string | null; paid_until: string | null; trial_ends_at: string | null; people: number; users: number; scans_30d: number
   last_payment: { amount: number; currency: string; paid_on: string; method: PaymentMethod } | null
 }
 type PlatformSettings = { monthly_price: number; currency: string; payment_instructions: string }
@@ -56,7 +57,7 @@ export function PlatformPage() {
                 const left = daysLeft(r.paid_until)
                 return (
                   <tr key={r.id} data-testid={`org-row-${r.name}`}>
-                    <td className="px-4 py-2"><div className="font-medium text-navy-900">{r.name}</div><div className="text-xs text-slate-500">{ORG_TYPE_LABELS[r.type]} · créée le {fmtDate(r.created_at)} · {r.users} utilisateur{r.users > 1 ? 's' : ''}</div></td>
+                    <td className="px-4 py-2"><div className="font-medium text-navy-900">{r.name}</div>{placeLabel(r) && <div className="flex items-center gap-1 text-xs font-medium text-electric-600" data-testid="org-place"><MapPin className="h-3 w-3" /> {placeLabel(r)}</div>}<div className="text-xs text-slate-500">{ORG_TYPE_LABELS[r.type]} · créée le {fmtDate(r.created_at)} · {r.users} utilisateur{r.users > 1 ? 's' : ''}</div></td>
                     <td className="px-4 py-2">
                       {r.people} / <select aria-label={`Limite de membres de ${r.name}`} className="input inline-block w-auto py-0.5 text-xs" value={r.member_limit} onChange={(e) => update(r, r.subscription_status, Number(e.target.value))}>
                         {[...new Set([...LIMITS, r.member_limit])].sort((a, b) => a - b).map((l) => <option key={l} value={l}>{l.toLocaleString('fr-FR')}</option>)}

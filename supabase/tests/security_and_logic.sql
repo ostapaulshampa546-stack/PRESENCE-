@@ -256,6 +256,15 @@ set local role authenticated;
 -- Journal d'activité
 select pg_temp.check((select count(*) from public.audit_logs where org_id = (select v from ids where k = 'org1')) >= 5, 'journal d''activité alimenté');
 
+-- ---------------- Localisation (26 provinces de la RDC)
+update public.organizations set province = 'Nord-Kivu', city = 'Goma' where id = (select v from ids where k = 'org1');
+select pg_temp.check((select province || '|' || city from public.organizations where id = (select v from ids where k = 'org1')) = 'Nord-Kivu|Goma', 'localisation : province et ville enregistrées par l''administrateur');
+do $$ begin
+  update public.organizations set province = 'Katanga' where id = (select v from ids where k = 'org1');
+  raise exception 'ÉCHEC : province inexistante acceptée';
+exception when check_violation then raise notice 'OK : localisation : ancienne province (Katanga) refusée';
+end $$;
+
 -- ---------------- Abonnement payé directement (sans agrégateur)
 select pg_temp.check((select monthly_price = 50 and currency = 'USD' from public.platform_settings), 'abonnement : 50 USD par mois, lisible par les clients');
 do $$ begin

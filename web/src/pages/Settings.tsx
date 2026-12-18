@@ -7,6 +7,7 @@ import { can, ORG_TYPE_LABELS } from '../lib/labels'
 import { fmtDateTime } from '../lib/format'
 import { WorkingDaysPicker } from '../components/WorkingDays'
 import { SubscriptionCard } from '../components/SubscriptionCard'
+import { LocationFields } from '../components/LocationFields'
 
 
 const ACTIONS: Record<string, string> = { insert: 'Création', update: 'Modification', delete: 'Suppression', close_day: 'Clôture de journée', generate_matricules: 'Génération de matricules', set_plan: "Changement d'abonnement", subscription_payment: 'Paiement d\'abonnement reçu', subscription_payment_void: 'Paiement d\'abonnement annulé' }
@@ -17,7 +18,7 @@ export function SettingsPage() {
   const { refresh } = useAuth()
   const toast = useToast()
   const [f, setF] = useState({
-    name: org.name, address: org.address ?? '', phone: org.phone ?? '', email: org.email ?? '', timezone: org.timezone,
+    name: org.name, address: org.address ?? '', province: org.province ?? '', city: org.city ?? '', phone: org.phone ?? '', email: org.email ?? '', timezone: org.timezone,
     academic_year: org.academic_year ?? '', default_start_time: org.default_start_time.slice(0, 5), default_end_time: org.default_end_time.slice(0, 5),
     late_tolerance_minutes: String(org.late_tolerance_minutes), min_scan_interval_minutes: String(org.min_scan_interval_minutes),
   })
@@ -45,7 +46,7 @@ export function SettingsPage() {
     try { new Intl.DateTimeFormat('fr', { timeZone: f.timezone }) } catch { return setError('Fuseau horaire inconnu.') }
     setSaving(true)
     const { error, count } = await supabase.from('organizations').update({
-      name: f.name.trim(), address: f.address || null, phone: f.phone || null, email: f.email || null, timezone: f.timezone,
+      name: f.name.trim(), address: f.address || null, province: f.province || null, city: f.city.trim() || null, phone: f.phone || null, email: f.email || null, timezone: f.timezone,
       academic_year: f.academic_year || null, default_start_time: f.default_start_time, default_end_time: f.default_end_time,
       late_tolerance_minutes: tol, min_scan_interval_minutes: gap, working_days: days,
     }, { count: 'exact' }).eq('id', org.id)
@@ -69,7 +70,8 @@ export function SettingsPage() {
               {error && <Alert>{error}</Alert>}
               <div className="grid gap-4 sm:grid-cols-2">
                 <Field label="Nom"><input className="input" value={f.name} onChange={set('name')} /></Field>
-                <Field label="Adresse"><input className="input" value={f.address} onChange={set('address')} /></Field>
+                <LocationFields province={f.province} city={f.city} onChange={(v) => setF((x) => ({ ...x, ...v }))} onTimezone={(tz) => setF((x) => ({ ...x, timezone: tz }))} />
+                <Field label="Adresse (avenue, numéro, quartier)"><input className="input" value={f.address} onChange={set('address')} /></Field>
                 <Field label="Téléphone"><input className="input" value={f.phone} onChange={set('phone')} /></Field>
                 <Field label="E-mail"><input type="email" className="input" value={f.email} onChange={set('email')} /></Field>
                 <Field label="Fuseau horaire"><input className="input" value={f.timezone} onChange={set('timezone')} /></Field>

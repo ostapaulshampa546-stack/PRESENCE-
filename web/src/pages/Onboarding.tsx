@@ -7,6 +7,7 @@ import { Alert, Button, Card, Field } from '../components/ui'
 import { Logo } from '../components/Logo'
 import { ORG_TYPE_LABELS, type OrgType } from '../lib/labels'
 import { DEFAULT_WORKING_DAYS, WorkingDaysPicker } from '../components/WorkingDays'
+import { LocationFields } from '../components/LocationFields'
 
 const TYPES: { type: OrgType; icon: typeof School; desc: string }[] = [
   { type: 'school', icon: School, desc: 'Élèves, enseignants, classes, sections, options' },
@@ -19,7 +20,7 @@ const TIMEZONES = ['Africa/Kinshasa', 'Africa/Lubumbashi', 'Africa/Kigali', 'Afr
 export function OnboardingPage() {
   const { refresh, selectOrg, signOut, profile, memberships } = useAuth()
   const [type, setType] = useState<OrgType>('school')
-  const [form, setForm] = useState({ name: '', address: '', phone: '', email: '', timezone: 'Africa/Kinshasa' })
+  const [form, setForm] = useState({ name: '', address: '', phone: '', email: '', timezone: 'Africa/Kinshasa', province: '', city: '' })
   const [days, setDays] = useState<number[]>(DEFAULT_WORKING_DAYS)
   const [error, setError] = useState('')
   const [loading, setLoading] = useState(false)
@@ -36,9 +37,10 @@ export function OnboardingPage() {
       p_email: form.email || undefined, p_timezone: form.timezone,
     })
     if (error) { setLoading(false); return setError(errorMessage(error)) }
-    if (days.join() !== DEFAULT_WORKING_DAYS.join()) {
-      const { error: e2 } = await supabase.from('organizations').update({ working_days: days }).eq('id', data as string)
-      if (e2) setError(`Établissement créé, mais les jours d'ouverture n'ont pas été enregistrés : ${errorMessage(e2)}`)
+    if (days.join() !== DEFAULT_WORKING_DAYS.join() || form.province || form.city.trim()) {
+      const { error: e2 } = await supabase.from('organizations')
+        .update({ working_days: days, province: form.province || null, city: form.city.trim() || null }).eq('id', data as string)
+      if (e2) setError(`Établissement créé, mais les jours d'ouverture ou la localisation n'ont pas été enregistrés : ${errorMessage(e2)}`)
     }
     selectOrg(data as string)
     await refresh()
@@ -79,7 +81,9 @@ export function OnboardingPage() {
             </div>
             <Field label="Nom de l'établissement *"><input className="input" required value={form.name} onChange={set('name')} placeholder="Ex. École Sainte Marie" /></Field>
             <div className="grid gap-4 sm:grid-cols-2">
-              <Field label="Adresse"><input className="input" value={form.address} onChange={set('address')} placeholder="Kinshasa, RDC" /></Field>
+              <LocationFields province={form.province} city={form.city}
+                onChange={(v) => setForm((f) => ({ ...f, ...v }))} onTimezone={(tz) => setForm((f) => ({ ...f, timezone: tz }))} />
+              <Field label="Adresse (avenue, numéro, quartier)"><input className="input" value={form.address} onChange={set('address')} placeholder="Ex. 12, av. de la Paix, Q. Matonge" /></Field>
               <Field label="Contact téléphonique"><input className="input" value={form.phone} onChange={set('phone')} placeholder="+243 97 123 4567" /></Field>
               <Field label="E-mail de contact"><input className="input" type="email" value={form.email} onChange={set('email')} /></Field>
               <Field label="Fuseau horaire" hint="Utilisé pour l'horodatage et le calcul des retards">
