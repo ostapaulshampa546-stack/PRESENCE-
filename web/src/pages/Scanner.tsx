@@ -1,15 +1,16 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
-import { Camera, CameraOff, CheckCircle2, AlertTriangle, XCircle, Hash, CreditCard, QrCode, RotateCcw, ScanLine, Usb, Bluetooth, Radio } from 'lucide-react'
+import { Camera, CameraOff, CheckCircle2, AlertTriangle, XCircle, Hash, CreditCard, QrCode, RotateCcw, ScanLine, Usb, Bluetooth, Radio, MessageCircle } from 'lucide-react'
 import { supabase, errorMessage } from '../lib/supabase'
 import { useOrg } from '../context/AuthContext'
 import { Avatar, Button, Card, PageHeader } from '../components/ui'
 import { fmtTime } from '../lib/format'
 import { Link } from 'react-router-dom'
 import { decodeReaderInput } from '../lib/reader'
+import { parentMessage, waLink, waNumber, type ParentEvent } from '../lib/parents'
 
 type ScanResult = {
   ok: boolean; result: string; message: string; status?: string; late_minutes?: number; check_in?: string; check_out?: string; schedule?: string
-  person?: { id: string; name: string; matricule: string | null; photo_path: string | null; unit: string | null }
+  person?: { id: string; name: string; matricule: string | null; photo_path: string | null; unit: string | null; parent_name?: string | null; parent_phone?: string | null; parent_token?: string | null }
 }
 type Mode = 'qr' | 'reader' | 'matricule' | 'badge'
 type Method = 'qr' | 'matricule' | 'badge'
@@ -202,6 +203,16 @@ export function ScannerPage() {
                 <div className="mt-4 flex flex-wrap gap-2">
                   <Link to={`/people/${result.person.id}`} className="inline-flex items-center gap-1.5 rounded-lg bg-navy-900 px-3 py-2 text-sm font-semibold text-white hover:bg-navy-800">Ouvrir sa fiche de présence</Link>
                   <Link to={`/attendance?focus=${result.person.id}`} className="inline-flex items-center gap-1.5 rounded-lg border border-current/30 bg-white/70 px-3 py-2 text-sm font-semibold hover:bg-white">Voir dans le tableau</Link>
+                  {(() => {
+                    const pp = result.person
+                    const number = waNumber(pp.parent_phone, org.country)
+                    if (!result.ok || !number || !pp.parent_token) return null
+                    const event: ParentEvent = result.result === 'check_out' ? { kind: 'departure', at: result.check_out }
+                      : result.result === 'return' ? { kind: 'return', at: new Date().toISOString() }
+                      : { kind: 'arrival', at: result.check_in, lateMinutes: result.status === 'late' ? result.late_minutes : 0 }
+                    const text = parentMessage({ orgName: org.name, timezone: org.timezone, childName: pp.name, parentName: pp.parent_name, token: pp.parent_token }, event)
+                    return <a href={waLink(number, text)} target="_blank" rel="noopener noreferrer" data-testid="wa-notify" className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3 py-2 text-sm font-semibold text-white hover:bg-emerald-700"><MessageCircle className="h-4 w-4" /> Prévenir le parent (WhatsApp)</a>
+                  })()}
                 </div>
               )}
               <Button variant="secondary" className="mt-4" onClick={() => { setResult(null); lastRef.current = { value: '', at: 0 }; inputRef.current?.focus() }}><RotateCcw className="h-4 w-4" /> Nouveau scan</Button>

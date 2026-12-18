@@ -145,14 +145,14 @@ isOneToOne: false
                   ]
                 },"people": {
                   Row: {
-                    "active": boolean,"archived_at": string | null,"badge_code": string | null,"birth_date": string | null,"created_at": string,"email": string | null,"first_name": string,"gender": string | null,"id": string,"job_title": string | null,"kind": Database["public"]['Enums']["person_kind"],"last_name": string,"manager_id": string | null,"matricule": string | null,"middle_name": string | null,"org_id": string,"phone": string | null,"photo_path": string | null,"qr_token": string,"unit_id": string | null,"user_id": string | null
+                    "active": boolean,"archived_at": string | null,"badge_code": string | null,"birth_date": string | null,"created_at": string,"email": string | null,"first_name": string,"gender": string | null,"id": string,"job_title": string | null,"kind": Database["public"]['Enums']["person_kind"],"last_name": string,"manager_id": string | null,"matricule": string | null,"middle_name": string | null,"org_id": string,"parent_name": string | null,"parent_phone": string | null,"parent_token": string,"phone": string | null,"photo_path": string | null,"qr_token": string,"unit_id": string | null,"user_id": string | null
                   }
                   ComputedFields: never
                   Insert: {
-                    "active"?: boolean,"archived_at"?: string | null,"badge_code"?: string | null,"birth_date"?: string | null,"created_at"?: string,"email"?: string | null,"first_name": string,"gender"?: string | null,"id"?: string,"job_title"?: string | null,"kind": Database["public"]['Enums']["person_kind"],"last_name": string,"manager_id"?: string | null,"matricule"?: string | null,"middle_name"?: string | null,"org_id": string,"phone"?: string | null,"photo_path"?: string | null,"qr_token"?: string,"unit_id"?: string | null,"user_id"?: string | null
+                    "active"?: boolean,"archived_at"?: string | null,"badge_code"?: string | null,"birth_date"?: string | null,"created_at"?: string,"email"?: string | null,"first_name": string,"gender"?: string | null,"id"?: string,"job_title"?: string | null,"kind": Database["public"]['Enums']["person_kind"],"last_name": string,"manager_id"?: string | null,"matricule"?: string | null,"middle_name"?: string | null,"org_id": string,"parent_name"?: string | null,"parent_phone"?: string | null,"parent_token"?: string,"phone"?: string | null,"photo_path"?: string | null,"qr_token"?: string,"unit_id"?: string | null,"user_id"?: string | null
                   }
                   Update: {
-                    "active"?: boolean,"archived_at"?: string | null,"badge_code"?: string | null,"birth_date"?: string | null,"created_at"?: string,"email"?: string | null,"first_name"?: string,"gender"?: string | null,"id"?: string,"job_title"?: string | null,"kind"?: Database["public"]['Enums']["person_kind"],"last_name"?: string,"manager_id"?: string | null,"matricule"?: string | null,"middle_name"?: string | null,"org_id"?: string,"phone"?: string | null,"photo_path"?: string | null,"qr_token"?: string,"unit_id"?: string | null,"user_id"?: string | null
+                    "active"?: boolean,"archived_at"?: string | null,"badge_code"?: string | null,"birth_date"?: string | null,"created_at"?: string,"email"?: string | null,"first_name"?: string,"gender"?: string | null,"id"?: string,"job_title"?: string | null,"kind"?: Database["public"]['Enums']["person_kind"],"last_name"?: string,"manager_id"?: string | null,"matricule"?: string | null,"middle_name"?: string | null,"org_id"?: string,"parent_name"?: string | null,"parent_phone"?: string | null,"parent_token"?: string,"phone"?: string | null,"photo_path"?: string | null,"qr_token"?: string,"unit_id"?: string | null,"user_id"?: string | null
                   }
                   Relationships: [
                     {
@@ -342,11 +342,17 @@ isOneToOne: false
               "created_at": string,"email": string,"full_name": string,"role": Database["public"]['Enums']["app_role"],"user_id": string
             }[]
                            },
+"parent_view":
+{ Args: { "p_month"?: string,"p_token": string }; Returns: Json
+                           },
 "platform_overview":
 { Args: Record<PropertyKey, never>; Returns: Json
                            },
 "record_scan":
 { Args: { "p_device"?: string,"p_method"?: Database["public"]['Enums']["scan_method"],"p_org": string,"p_value": string }; Returns: Json
+                           },
+"regenerate_parent_link":
+{ Args: { "p_person": string }; Returns: string
                            },
 "regenerate_qr":
 { Args: { "p_person": string }; Returns: string

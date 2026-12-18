@@ -22,6 +22,7 @@ import { UsersPage } from './pages/Users'
 import { SettingsPage } from './pages/Settings'
 import { MySpacePage } from './pages/MySpace'
 import { PlatformPage } from './pages/Platform'
+import { ParentFollowPage } from './pages/ParentFollow'
 
 function Protected({ children }: { children: ReactNode }) {
   const { loading, session, org } = useAuth()
@@ -56,6 +57,7 @@ function Routing() {
       <Route path="/login" element={<PublicOnly><LoginPage /></PublicOnly>} />
       <Route path="/signup" element={<PublicOnly><SignupPage /></PublicOnly>} />
       <Route path="/forgot-password" element={<PublicOnly><ForgotPasswordPage /></PublicOnly>} />
+      <Route path="/suivi/:token" element={<ParentFollowPage />} />
       <Route path="/reset-password" element={<ResetPasswordPage />} />
       <Route path="/onboarding" element={loading ? <Spinner /> : session ? <OnboardingPage /> : <Navigate to="/login" replace />} />
       <Route element={<Protected><Layout /></Protected>}>

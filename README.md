@@ -18,6 +18,7 @@ tableaux de bord en temps réel, justifications, congés, rapports et assistant 
 | **Cartes** | Cartes recto/verso avec photo et QR code, impression en lot ou à l'unité, téléchargement du QR. |
 | **Horaires** | Par unité ou globaux, jours de la semaine, tolérance de retard, salle, enseignant. |
 | **Présences** | Registre journalier par unité, correction manuelle, **clôture de journée** (enregistre les absents ; excusés ou en congé si une demande approuvée couvre la date), export Excel, impression / PDF. |
+| **Suivi parent (WhatsApp)** | Chaque élève a un **lien de suivi personnel** pour son parent : page publique sans compte ni application (arrivée, départ, retard, calendrier du mois, taux de présence), actualisée automatiquement, sans photo ni QR exposés, révocable (« Régénérer le lien »). Bouton **« Prévenir le parent »** après chaque scan et **« Prévenir les parents »** des absents / retardataires depuis le tableau : WhatsApp s'ouvre avec le message pré-rempli (numéro local converti en +243…), envoyé depuis le WhatsApp de l'école — aucun abonnement SMS. |
 | **Justifications & congés** | Dépôt avec pièce justificative (PDF/image), approbation / refus. Une approbation transforme automatiquement les absences en « excusé » / « congé ». |
 | **Tableau de bord** | Effectif, présents, absents, retards, départs anticipés, taux de présence, graphiques sur 7 jours, historique des pointages. **Actualisation en temps réel** (Supabase Realtime) et rafraîchissement périodique de secours. |
 | **Rapports** | Période libre : taux par unité, par jour de semaine, absences répétitives, retards fréquents, recommandations automatiques, export. |
@@ -86,15 +87,15 @@ Sans clé, l'interface affiche un message clair et l'analyse automatique reste d
 ## Tests
 
 ```bash
-# Sécurité (isolation multi-tenant, rôles) et logique de pointage — 58 vérifications
+# Sécurité (isolation multi-tenant, rôles) et logique de pointage — 68 vérifications
 psql "postgresql://postgres:postgres@127.0.0.1:54322/postgres" -v ON_ERROR_STOP=1 -f supabase/tests/security_and_logic.sql
 
 # Parcours complet dans un vrai navigateur — 24 étapes (nécessite `supabase start` et `npm run dev`)
 node web/e2e/e2e.cjs
 
-# Parcours étendu — 27 étapes : structure, horaires, édition/archivage/suppression de membres,
+# Parcours étendu — 28 étapes : structure, horaires, édition/archivage/suppression de membres,
 # exports CSV, carte perdue (QR régénéré), badge, 10 scans simultanés, temps réel,
-# correction manuelle, colonnes Présent / Absent, impression, retour après départ, feuille mensuelle, samedi facultatif, lecteur QR externe (USB / sans fil), fiche de présence après scan, justificatif PDF + refus, mot de passe oublié (e-mail lu
+# correction manuelle, colonnes Présent / Absent, impression, retour après départ, feuille mensuelle, samedi facultatif, lecteur QR externe (USB / sans fil), fiche de présence après scan, suivi parent WhatsApp (page publique, lien révocable), justificatif PDF + refus, mot de passe oublié (e-mail lu
 # dans Mailpit, http://127.0.0.1:54324), multi-organisation, super admin, université, entreprise
 node web/e2e/e2e-extended.cjs
 
@@ -117,4 +118,5 @@ cd web && npm run build
 - **Double authentification (2FA)** : non activée dans l'interface (Supabase Auth la prend en charge, à brancher).
 - **Export Excel** au format CSV (s'ouvre dans Excel) ; export PDF via l'impression du navigateur.
 - **Assistant IA** : les cas d'erreur ont été testés (clé absente, clé invalide, accès à une autre organisation) ; une réponse complète n'a pas pu être testée ici faute de clé API.
+- **Suivi parent** : les messages WhatsApp sont préparés (liens `wa.me` vérifiés par les tests) mais l'envoi lui-même est fait par une personne de l'école, depuis son téléphone ; pas d'envoi automatique (cela nécessiterait l'API WhatsApp Business, payante).
 - **Mode hors-ligne** du scanner (file d'attente des pointages sans réseau) : non implémenté.

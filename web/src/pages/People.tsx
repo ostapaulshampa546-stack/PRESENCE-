@@ -161,6 +161,7 @@ function PersonForm({ person, people, units, defaultUnit, onClose, onSaved }: {
     gender: person?.gender ?? '', birth_date: person?.birth_date ?? '', phone: person?.phone ?? '', email: person?.email ?? '',
     matricule: person?.matricule ?? '', badge_code: person?.badge_code ?? '', unit_id: person?.unit_id ?? defaultUnit,
     job_title: person?.job_title ?? '', manager_id: person?.manager_id ?? '',
+    parent_name: person?.parent_name ?? '', parent_phone: person?.parent_phone ?? '',
   })
   const [photo, setPhoto] = useState<File | null>(null)
   const [preview, setPreview] = useState<string | null>(null)
@@ -182,6 +183,7 @@ function PersonForm({ person, people, units, defaultUnit, onClose, onSaved }: {
     if (!f.first_name.trim()) e.first_name = 'Le prénom est obligatoire.'
     if (f.email && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(f.email)) e.email = 'E-mail invalide.'
     if (f.phone && !/^\+?[\d\s().-]{6,20}$/.test(f.phone)) e.phone = 'Téléphone invalide.'
+    if (f.parent_phone && !/^\+?[\d\s().-]{6,20}$/.test(f.parent_phone)) e.parent_phone = 'Numéro invalide (ex. +243 97 123 4567).'
     if (f.matricule && !/^[A-Za-z0-9/_-]{2,30}$/.test(f.matricule)) e.matricule = 'Lettres, chiffres, - / _ uniquement.'
     if (['pupil', 'student'].includes(f.kind) && !f.unit_id) e.unit_id = 'La classe / promotion est obligatoire.'
     if (f.birth_date && f.birth_date > new Date().toISOString().slice(0, 10)) e.birth_date = 'Date future invalide.'
@@ -199,6 +201,7 @@ function PersonForm({ person, people, units, defaultUnit, onClose, onSaved }: {
       gender: f.gender || null, birth_date: f.birth_date || null, phone: f.phone.trim() || null, email: f.email.trim() || null,
       matricule: f.matricule.trim() || null, badge_code: f.badge_code.trim() || null, unit_id: f.unit_id || null,
       job_title: f.job_title.trim() || null, manager_id: f.manager_id || null,
+      parent_name: f.parent_name.trim() || null, parent_phone: f.parent_phone.trim() || null,
     }
     const res = person
       ? await supabase.from('people').update(row).eq('id', person.id).select().single()
@@ -254,6 +257,12 @@ function PersonForm({ person, people, units, defaultUnit, onClose, onSaved }: {
           {org.type !== 'school' || !['pupil'].includes(f.kind) ? (
             <Field label="Fonction / titre"><input className="input" value={f.job_title} onChange={set('job_title')} /></Field>
           ) : <div />}
+          {org.type !== 'company' && (
+            <>
+              <Field label="Parent / tuteur" hint="Ex. Maman Esther, M. Mukendi"><input className="input" value={f.parent_name} onChange={set('parent_name')} /></Field>
+              <Field label="WhatsApp du parent" error={errors.parent_phone} hint="Pour prévenir le parent en un clic"><input className="input" inputMode="tel" placeholder="+243 97 123 4567" value={f.parent_phone} onChange={set('parent_phone')} /></Field>
+            </>
+          )}
           {org.type === 'company' && (
             <Field label="Responsable hiérarchique">
               <select className="input" value={f.manager_id} onChange={set('manager_id')}>

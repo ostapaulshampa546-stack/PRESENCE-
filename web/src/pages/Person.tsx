@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
-import { ArrowLeft, ChevronLeft, ChevronRight, IdCard, Download, ClipboardList } from 'lucide-react'
+import { ArrowLeft, ChevronLeft, ChevronRight, IdCard, Download, ClipboardList, MessageCircle, Copy, RefreshCw, ExternalLink } from 'lucide-react'
 import { supabase, errorMessage, type Tables } from '../lib/supabase'
 import { useOrg } from '../context/AuthContext'
-import { Alert, Avatar, Badge, Card, Empty, Spinner, StatCard } from '../components/ui'
+import { Alert, Avatar, Badge, Card, Empty, Spinner, StatCard, confirmAction, useToast } from '../components/ui'
+import { parentMessage, parentUrl, waLink, waNumber } from '../lib/parents'
 import { can, KIND_LABELS, METHOD_LABELS, STATUS_COLORS, STATUS_LABELS, WEEKDAYS, type AttendanceStatus } from '../lib/labels'
 import { downloadCsv, fmtDate, fmtMinutes, fmtTime, fullName, todayIn } from '../lib/format'
 import { useUnits } from '../lib/hooks'
@@ -104,6 +105,8 @@ export function PersonPage() {
         </div>
       </Card>
 
+      {org.type !== 'company' && <ParentCard person={person} onChanged={load} />}
+
       <div className="no-print mb-4 flex items-center gap-2">
         <button onClick={() => setMonth(shiftMonth(month, -1))} className="rounded-lg border border-slate-300 bg-white p-2" aria-label="Mois précédent"><ChevronLeft className="h-4 w-4" /></button>
         <span className="min-w-36 text-center font-semibold capitalize text-navy-900">{MONTHS[m - 1]} {y}</span>
@@ -164,5 +167,51 @@ export function PersonPage() {
         )}
       </Card>
     </div>
+  )
+}
+
+/** Suivi parent : lien personnel (sans compte) + envoi par WhatsApp */
+function ParentCard({ person, onChanged }: { person: Tables<'people'>; onChanged: () => void }) {
+  const { org, role } = useOrg()
+  const toast = useToast()
+  const [busy, setBusy] = useState(false)
+  const url = parentUrl(person.parent_token)
+  const number = waNumber(person.parent_phone, org.country)
+  const message = parentMessage({ orgName: org.name, timezone: org.timezone, childName: `${person.first_name} ${person.last_name}`, parentName: person.parent_name, token: person.parent_token }, { kind: 'link' })
+
+  async function copy() {
+    try { await navigator.clipboard.writeText(url); toast('success', 'Lien copié') } catch { window.prompt('Copiez le lien :', url) }
+  }
+  async function regenerate() {
+    if (!confirmAction("Générer un nouveau lien ? L'ancien lien cessera immédiatement de fonctionner.")) return
+    setBusy(true)
+    const { error } = await supabase.rpc('regenerate_parent_link', { p_person: person.id })
+    setBusy(false)
+    if (error) toast('error', errorMessage(error))
+    else { toast('success', 'Nouveau lien généré'); onChanged() }
+  }
+
+  return (
+    <Card className="no-print mb-4">
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <h2 className="flex items-center gap-2 font-semibold text-navy-900"><MessageCircle className="h-5 w-5 text-emerald-600" /> Suivi parent</h2>
+          <p className="text-sm text-slate-500">
+            {person.parent_name || person.parent_phone
+              ? <>Parent : <strong>{person.parent_name ?? '—'}</strong>{person.parent_phone ? ` · ${person.parent_phone}` : ''}</>
+              : "Aucun parent renseigné : ajoutez son nom et son WhatsApp dans « Modifier » (liste des membres)."}
+          </p>
+          <p className="mt-1 text-xs text-slate-500">Le parent suit en direct l'arrivée, le départ et les absences, sans compte ni application.</p>
+        </div>
+        <div className="flex flex-wrap gap-2 text-sm">
+          {number
+            ? <a href={waLink(number, message)} target="_blank" rel="noopener noreferrer" data-testid="wa-link" className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3 py-1.5 font-medium text-white hover:bg-emerald-700"><MessageCircle className="h-4 w-4" /> Envoyer le lien au parent (WhatsApp)</a>
+            : person.parent_phone && <Badge className="bg-amber-100 text-amber-800">Numéro WhatsApp invalide</Badge>}
+          <button onClick={copy} className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 px-3 py-1.5 font-medium hover:bg-slate-50"><Copy className="h-4 w-4" /> Copier le lien</button>
+          <a href={url} target="_blank" rel="noopener noreferrer" data-testid="parent-url" className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 px-3 py-1.5 font-medium hover:bg-slate-50"><ExternalLink className="h-4 w-4" /> Aperçu parent</a>
+          {can.manageMembers(role) && <button onClick={regenerate} disabled={busy} className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 px-3 py-1.5 font-medium hover:bg-slate-50 disabled:opacity-40"><RefreshCw className="h-4 w-4" /> Régénérer le lien</button>}
+        </div>
+      </div>
+    </Card>
   )
 }

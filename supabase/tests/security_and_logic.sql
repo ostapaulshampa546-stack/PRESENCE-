@@ -267,11 +267,43 @@ insert into public.platform_admins values ('00000000-0000-0000-0000-0000000000a1
 set local role authenticated;
 select pg_temp.check(jsonb_array_length(public.platform_overview()) >= 2, 'le super administrateur voit toutes les organisations');
 
--- Anonyme : aucun accès
+-- ---------------- Suivi des parents
+reset role;
+update public.organizations set subscription_status = 'active' where id = (select v from ids where k = 'org1');
+update public.people set parent_name = 'Maman Kabila', parent_phone = '+243 970 000 001' where id = (select v from ids where k = 'p_kabila');
+create temp table ptok as select parent_token as t from public.people where id = (select v from ids where k = 'p_kabila');
+grant select on ptok to anon, authenticated;
+set local role authenticated;
+select pg_temp.as_user('00000000-0000-0000-0000-0000000000c1'); -- enseignant
+do $$ begin
+  perform public.regenerate_parent_link((select v from ids where k = 'p_kabila'));
+  raise exception 'ÉCHEC : l''enseignant régénère le lien parent';
+exception when insufficient_privilege then raise notice 'OK : régénération du lien parent réservée aux gestionnaires';
+end $$;
+select pg_temp.as_user('00000000-0000-0000-0000-0000000000a1');
+do $$ begin
+  update public.people set parent_token = repeat('a', 64) where id = (select v from ids where k = 'p_kabila');
+  raise exception 'ÉCHEC : lien parent modifiable directement';
+exception when insufficient_privilege then raise notice 'OK : lien parent non modifiable directement';
+end $$;
+select pg_temp.check((public.record_scan((select v from ids where k = 'org1'), (select qr_token from public.people where id = (select v from ids where k = 'p_kabila')), 'qr')) -> 'person' ->> 'parent_phone' = '+243 970 000 001',
+  'le résultat du scan contient le WhatsApp du parent');
+
+-- Anonyme : aucun accès, sauf la vue parent avec le bon jeton
 reset role;
 select set_config('request.jwt.claims', '{"role":"anon"}', true), set_config('request.jwt.claim.sub', '', true);
 set local role anon;
 select pg_temp.check((select count(*) from public.people) = 0, 'anonyme : aucune donnée');
+select pg_temp.check(public.parent_view((select t from ptok)) -> 'person' ->> 'first_name' = 'Grâce', 'parent : vue de son enfant avec le lien secret');
+select pg_temp.check(public.parent_view((select t from ptok)) -> 'person' ->> 'parent_name' = 'Maman Kabila', 'parent : salutation personnalisée');
+select pg_temp.check(public.parent_view((select t from ptok))::text not like '%qr_token%' and public.parent_view((select t from ptok))::text not like '%970%', 'parent : ni QR ni téléphone dans la vue publique');
+select pg_temp.check(jsonb_array_length(public.parent_view((select t from ptok)) -> 'today_sessions') = 1, 'parent : pointage du jour visible');
+select pg_temp.check(public.parent_view(repeat('0', 64)) is null and public.parent_view('x'' or 1=1') is null, 'parent : jeton inconnu ou invalide refusé');
+reset role;
+set local role authenticated;
+select pg_temp.as_user('00000000-0000-0000-0000-0000000000a1');
+select pg_temp.check(public.regenerate_parent_link((select v from ids where k = 'p_kabila')) <> (select t from ptok), 'gestionnaire : lien parent régénéré');
+select pg_temp.check(public.parent_view((select t from ptok)) is null, 'ancien lien parent désactivé après régénération');
 reset role;
 
 rollback;

@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
-import { Download, Printer, Lock, ChevronLeft, ChevronRight, Check, X } from 'lucide-react'
+import { Download, Printer, Lock, ChevronLeft, ChevronRight, Check, X, MessageCircle } from 'lucide-react'
 import { PieChart, Pie, Cell, ResponsiveContainer } from 'recharts'
 import { supabase, errorMessage, type Tables } from '../lib/supabase'
 import { useOrg } from '../context/AuthContext'
-import { Alert, Badge, Button, Card, Empty, PageHeader, Spinner, confirmAction, useToast } from '../components/ui'
+import { Alert, Badge, Button, Card, Empty, Modal, PageHeader, Spinner, confirmAction, useToast } from '../components/ui'
+import { parentMessage, waLink, waNumber, type ParentEvent } from '../lib/parents'
 import { can, METHOD_LABELS, STATUS_COLORS, STATUS_LABELS, type AttendanceStatus } from '../lib/labels'
 import { addDays, downloadCsv, fmtDate, fmtMinutes, fmtTime, fullName, todayIn } from '../lib/format'
 import { unitOptions, useUnits } from '../lib/hooks'
@@ -32,6 +33,7 @@ export function AttendancePage() {
   const focusId = params.get('focus')
   // Lignes mises en évidence : personne qui vient de pointer, ou personne demandée (?focus=)
   const [flash, setFlash] = useState<Record<string, number>>({})
+  const [notifyOpen, setNotifyOpen] = useState(false)
   const highlight = useCallback((pid: string) => {
     const t = Date.now()
     setFlash((f) => ({ ...f, [pid]: t }))
@@ -120,6 +122,7 @@ export function AttendancePage() {
         actions={<>
           <Button variant="secondary" onClick={exportCsv} disabled={!rows.length}><Download className="h-4 w-4" /> Exporter Excel</Button>
           <Button variant="secondary" onClick={() => window.print()}><Printer className="h-4 w-4" /> Imprimer / PDF</Button>
+          {org.type !== 'company' && day === today && <Button variant="secondary" onClick={() => setNotifyOpen(true)} disabled={!rows.length}><MessageCircle className="h-4 w-4 text-emerald-600" /> Prévenir les parents</Button>}
           {can.scan(role) && <Button onClick={closeDay} loading={closing} disabled={day > today || !openDay} title={openDay ? undefined : `Le ${DAY_NAMES[dow - 1]} n'est pas un jour d'ouverture`}><Lock className="h-4 w-4" /> Clôturer la journée</Button>}
         </>} />
       <Card className="no-print mb-4">
@@ -198,6 +201,51 @@ export function AttendancePage() {
           </Card>
         </div>
       )}
+      <Modal open={notifyOpen} onClose={() => setNotifyOpen(false)} title="Prévenir les parents (WhatsApp)" wide>
+        <NotifyParents rows={rows} openDay={openDay} />
+      </Modal>
+    </div>
+  )
+}
+
+/** Liste des absents, non pointés et retardataires du jour, avec un message WhatsApp prêt à envoyer à chaque parent. */
+function NotifyParents({ rows, openDay }: { rows: { p: Person; a: Att[] }[]; openDay: boolean }) {
+  const { org } = useOrg()
+  const [sent, setSent] = useState<Record<string, boolean>>({})
+  const list = rows.flatMap(({ p, a }) => {
+    const x = a[0]
+    const event: ParentEvent | null = !x ? (openDay ? { kind: 'absent' } : null)
+      : x.status === 'absent' ? { kind: 'absent' }
+      : x.status === 'late' ? { kind: 'arrival', at: x.check_in, lateMinutes: x.late_minutes }
+      : null
+    if (!event) return []
+    const label = !x ? 'Non pointé' : x.status === 'absent' ? 'Absent' : `Retard ${fmtMinutes(x.late_minutes)}`
+    return [{ p, event, label, number: waNumber(p.parent_phone, org.country) }]
+  })
+  if (!list.length) return <p className="text-sm text-slate-600">Aucun absent ni retardataire pour l'instant. 👍</p>
+  const missing = list.filter((l) => !l.number).length
+  return (
+    <div>
+      <p className="mb-3 text-sm text-slate-600">Chaque bouton ouvre WhatsApp avec un message pré-rempli et le lien de suivi personnel du parent. Envoi depuis le WhatsApp de l'établissement : aucun abonnement SMS nécessaire.</p>
+      {missing > 0 && <div className="mb-3"><Alert kind="info">{missing} élève(s) sans numéro WhatsApp de parent : complétez-le via « Membres » → « Modifier ».</Alert></div>}
+      <ul className="divide-y divide-slate-100" aria-label="Parents à prévenir">
+        {list.map(({ p, event, label, number }) => (
+          <li key={p.id} className="flex flex-wrap items-center justify-between gap-2 py-2">
+            <div className="min-w-0">
+              <div className="font-medium text-navy-900">{fullName(p)}</div>
+              <div className="text-xs text-slate-500"><Badge className={event.kind === 'absent' ? 'bg-rose-100 text-rose-700' : 'bg-amber-100 text-amber-700'}>{label}</Badge> {p.parent_name ?? ''} {p.parent_phone ?? ''}</div>
+            </div>
+            {number
+              ? <a href={waLink(number, parentMessage({ orgName: org.name, timezone: org.timezone, childName: `${p.first_name} ${p.last_name}`, parentName: p.parent_name, token: p.parent_token }, event))}
+                  target="_blank" rel="noopener noreferrer" onClick={() => setSent((s) => ({ ...s, [p.id]: true }))}
+                  aria-label={`WhatsApp au parent de ${fullName(p)}`}
+                  className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-sm font-medium text-white ${sent[p.id] ? 'bg-emerald-800' : 'bg-emerald-600 hover:bg-emerald-700'}`}>
+                  <MessageCircle className="h-4 w-4" /> {sent[p.id] ? 'Ouvert ✓' : 'WhatsApp'}
+                </a>
+              : <span className="text-xs text-amber-700">Pas de numéro</span>}
+          </li>
+        ))}
+      </ul>
     </div>
   )
 }
