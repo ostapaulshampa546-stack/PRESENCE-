@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import { Download, Printer, Lock, ChevronLeft, ChevronRight } from 'lucide-react'
+import { Download, Printer, Lock, ChevronLeft, ChevronRight, Check, X } from 'lucide-react'
 import { PieChart, Pie, Cell, ResponsiveContainer } from 'recharts'
 import { supabase, errorMessage, type Tables } from '../lib/supabase'
 import { useOrg } from '../context/AuthContext'
@@ -10,6 +10,10 @@ import { unitOptions, useUnits } from '../lib/hooks'
 
 type Att = Tables<'attendance'>
 type Person = Tables<'people'>
+
+const PRESENT_STATUSES: AttendanceStatus[] = ['present', 'late']
+const isPresent = (st?: AttendanceStatus) => !!st && PRESENT_STATUSES.includes(st)
+const isAbsent = (st?: AttendanceStatus) => !!st && !PRESENT_STATUSES.includes(st)
 
 export function AttendancePage() {
   const { org, role } = useOrg()
@@ -52,9 +56,10 @@ export function AttendancePage() {
   const rate = total ? Math.round((1000 * (summary.present + summary.late)) / total) / 10 : 0
 
   async function setStatus(p: Person, a: Att | undefined, status: AttendanceStatus) {
+    if (a?.status === status) return
     const { error } = a
       ? await supabase.from('attendance').update({ status, note: 'Modifié manuellement', late_minutes: status === 'late' ? a.late_minutes : 0 }).eq('id', a.id)
-      : await supabase.from('attendance').insert({ org_id: org.id, person_id: p.id, day, status, method: 'manual', note: 'Saisie manuelle', check_in: status === 'present' || status === 'late' ? new Date().toISOString() : null })
+      : await supabase.from('attendance').insert({ org_id: org.id, person_id: p.id, day, status, method: 'manual', note: 'Saisie manuelle', check_in: isPresent(status) && day === today ? new Date().toISOString() : null })
     if (error) return toast('error', errorMessage(error))
     load()
   }
@@ -70,10 +75,10 @@ export function AttendancePage() {
   }
 
   function exportCsv() {
-    downloadCsv(`presences-${day}.csv`, ['N°', 'Nom', 'Matricule', 'Unité', 'Statut', 'Arrivée', 'Départ', 'Retard (min)', 'Départ anticipé (min)', 'Heures sup. (min)', 'Méthode', 'Note'],
+    downloadCsv(`presences-${day}.csv`, ['N°', 'Nom', 'Matricule', 'Unité', 'Présent', 'Absent', 'Statut', 'Arrivée', 'Départ', 'Retard (min)', 'Départ anticipé (min)', 'Heures sup. (min)', 'Méthode', 'Note'],
       rows.map(({ p, a }, i) => {
         const x = a[0]
-        return [i + 1, fullName(p), p.matricule, label(p.unit_id), x ? STATUS_LABELS[x.status] : 'Non pointé', fmtTime(x?.check_in, org.timezone), fmtTime(x?.check_out, org.timezone), x?.late_minutes, x?.early_departure_minutes, x?.overtime_minutes, x?.method ? METHOD_LABELS[x.method] : '', x?.note]
+        return [i + 1, fullName(p), p.matricule, label(p.unit_id), isPresent(x?.status) ? 'X' : '', isAbsent(x?.status) ? 'X' : '', x ? STATUS_LABELS[x.status] : 'Non pointé', fmtTime(x?.check_in, org.timezone), fmtTime(x?.check_out, org.timezone), x?.late_minutes, x?.early_departure_minutes, x?.overtime_minutes, x?.method ? METHOD_LABELS[x.method] : '', x?.note]
       }))
   }
 
@@ -109,7 +114,7 @@ export function AttendancePage() {
             <div className="overflow-x-auto">
               <table className="w-full text-sm">
                 <thead className="bg-slate-50 text-left text-xs uppercase text-slate-500">
-                  <tr><th className="px-3 py-3">N°</th><th className="px-3 py-3">Nom</th><th className="px-3 py-3">Statut</th><th className="px-3 py-3">Arrivée</th><th className="px-3 py-3">Départ</th><th className="hidden px-3 py-3 md:table-cell">Détails</th></tr>
+                  <tr><th className="px-3 py-3">N°</th><th className="px-3 py-3">Nom</th><th className="px-2 py-3 text-center">Présent</th><th className="px-2 py-3 text-center">Absent</th><th className="px-3 py-3">Statut</th><th className="px-3 py-3">Arrivée</th><th className="px-3 py-3">Départ</th><th className="hidden px-3 py-3 md:table-cell">Détails</th></tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
                   {rows.map(({ p, a }, i) => {
@@ -118,6 +123,16 @@ export function AttendancePage() {
                       <tr key={p.id}>
                         <td className="px-3 py-2 text-slate-400">{i + 1}</td>
                         <td className="px-3 py-2"><div className="font-medium text-navy-900">{fullName(p)}</div><div className="font-mono text-xs text-slate-400">{p.matricule}</div></td>
+                        <td className="px-2 py-2 text-center">
+                          <MarkCell kind="present" on={isPresent(x?.status)} editable={editable} name={fullName(p)}
+                            hint={x?.status === 'late' ? `retard ${fmtMinutes(x.late_minutes)}` : undefined}
+                            onClick={() => setStatus(p, x, 'present')} />
+                        </td>
+                        <td className="px-2 py-2 text-center">
+                          <MarkCell kind="absent" on={isAbsent(x?.status)} editable={editable} name={fullName(p)}
+                            hint={x?.status === 'excused' ? 'excusé' : x?.status === 'leave' ? 'congé' : undefined}
+                            onClick={() => setStatus(p, x, 'absent')} />
+                        </td>
                         <td className="px-3 py-2">
                           {editable ? (
                             <select className={`rounded-full border-0 px-2 py-1 text-xs font-semibold ${x ? STATUS_COLORS[x.status] : 'bg-slate-100 text-slate-500'}`} value={x?.status ?? ''}
@@ -157,6 +172,24 @@ export function AttendancePage() {
           </Card>
         </div>
       )}
+    </div>
+  )
+}
+
+function MarkCell({ kind, on, editable, name, hint, onClick }: { kind: 'present' | 'absent'; on: boolean; editable: boolean; name: string; hint?: string; onClick: () => void }) {
+  const word = kind === 'present' ? 'Présent' : 'Absent'
+  const onCls = kind === 'present' ? 'border-emerald-500 bg-emerald-500 text-white' : 'border-rose-500 bg-rose-500 text-white'
+  const icon = kind === 'present' ? <Check className="h-4 w-4" /> : <X className="h-4 w-4" />
+  const box = `inline-flex h-7 w-7 items-center justify-center rounded-md border-2 ${on ? onCls : 'border-slate-300 bg-white text-transparent'}`
+  return (
+    <div className="inline-flex flex-col items-center">
+      {editable ? (
+        <button type="button" role="checkbox" aria-checked={on} aria-label={`${word} : ${name}`} onClick={onClick}
+          className={`${box} transition hover:border-slate-500`}>{icon}</button>
+      ) : (
+        <span role="img" aria-label={`${word} : ${on ? 'oui' : 'non'}`} className={box}>{icon}</span>
+      )}
+      {on && hint && <span className="mt-0.5 text-[10px] text-slate-500">{hint}</span>}
     </div>
   )
 }
