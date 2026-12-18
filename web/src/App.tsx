@@ -1,7 +1,9 @@
 import type { ReactNode } from 'react'
-import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom'
+import { BrowserRouter, Link, Navigate, Route, Routes } from 'react-router-dom'
+import { LogOut } from 'lucide-react'
 import { AuthProvider, useAuth } from './context/AuthContext'
-import { Spinner, ToastProvider } from './components/ui'
+import { Button, Spinner, ToastProvider } from './components/ui'
+import { Logo } from './components/Logo'
 import { Layout } from './components/Layout'
 import { supabaseConfigured } from './lib/supabase'
 import { can, type Role } from './lib/labels'
@@ -25,10 +27,11 @@ import { PlatformPage } from './pages/Platform'
 import { ParentFollowPage } from './pages/ParentFollow'
 
 function Protected({ children }: { children: ReactNode }) {
-  const { loading, session, org } = useAuth()
+  const { loading, session, org, isSuperAdmin } = useAuth()
   if (loading) return <Spinner />
   if (!session) return <Navigate to="/login" replace />
-  if (!org) return <Navigate to="/onboarding" replace />
+  // Un super administrateur n'a pas besoin d'établissement : il arrive sur la super administration
+  if (!org) return <Navigate to={isSuperAdmin ? '/platform' : '/onboarding'} replace />
   return <>{children}</>
 }
 
@@ -50,8 +53,28 @@ function PublicOnly({ children }: { children: ReactNode }) {
   return session ? <Navigate to="/" replace /> : <>{children}</>
 }
 
+/** Super administration pour un compte qui n'appartient à aucun établissement. */
+function PlatformShell() {
+  const { loading, session, isSuperAdmin, signOut } = useAuth()
+  if (loading) return <Spinner />
+  if (!session) return <Navigate to="/login" replace />
+  if (!isSuperAdmin) return <Navigate to="/onboarding" replace />
+  return (
+    <div className="min-h-full bg-slate-50">
+      <header className="flex items-center justify-between border-b border-slate-200 bg-white px-5 py-3">
+        <Logo />
+        <div className="flex items-center gap-2">
+          <Link to="/onboarding" className="rounded-lg px-3 py-2 text-sm font-medium text-electric-600 hover:bg-slate-100">Créer un établissement</Link>
+          <Button variant="ghost" onClick={signOut}><LogOut className="h-4 w-4" /> Déconnexion</Button>
+        </div>
+      </header>
+      <main className="mx-auto max-w-7xl p-4 sm:p-6"><PlatformPage /></main>
+    </div>
+  )
+}
+
 function Routing() {
-  const { loading, session, isSuperAdmin } = useAuth()
+  const { loading, session, isSuperAdmin, org } = useAuth()
   return (
     <Routes>
       <Route path="/login" element={<PublicOnly><LoginPage /></PublicOnly>} />
@@ -60,6 +83,7 @@ function Routing() {
       <Route path="/suivi/:token" element={<ParentFollowPage />} />
       <Route path="/accept-invite" element={<AcceptInvitePage />} />
       <Route path="/reset-password" element={<ResetPasswordPage />} />
+      {isSuperAdmin && !org && <Route path="/platform" element={<PlatformShell />} />}
       <Route path="/onboarding" element={loading ? <Spinner /> : session ? <OnboardingPage /> : <Navigate to="/login" replace />} />
       <Route element={<Protected><Layout /></Protected>}>
         <Route index element={<Home />} />
@@ -76,7 +100,7 @@ function Routing() {
         <Route path="assistant" element={<Allow when={can.viewOrgData}><AssistantPage /></Allow>} />
         <Route path="users" element={<Allow when={can.manageUsers}><UsersPage /></Allow>} />
         <Route path="settings" element={<Allow when={(r) => can.settings(r) || can.auditLog(r)}><SettingsPage /></Allow>} />
-        {isSuperAdmin && <Route path="platform" element={<PlatformPage />} />}
+        {isSuperAdmin && org && <Route path="platform" element={<PlatformPage />} />}
       </Route>
       <Route path="*" element={<Navigate to="/" replace />} />
     </Routes>

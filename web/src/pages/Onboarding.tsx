@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from 'react'
-import { useNavigate } from 'react-router-dom'
+import { Link, useNavigate } from 'react-router-dom'
 import { Building2, GraduationCap, School, LogOut } from 'lucide-react'
 import { supabase, errorMessage } from '../lib/supabase'
 import { useAuth } from '../context/AuthContext'
@@ -18,7 +18,7 @@ const TYPES: { type: OrgType; icon: typeof School; desc: string }[] = [
 const TIMEZONES = ['Africa/Kinshasa', 'Africa/Lubumbashi', 'Africa/Kigali', 'Africa/Douala', 'Africa/Abidjan', 'Africa/Dakar', 'Africa/Casablanca', 'Africa/Nairobi', 'Africa/Johannesburg', 'Europe/Paris', 'Europe/Brussels', 'America/Montreal', 'UTC']
 
 export function OnboardingPage() {
-  const { refresh, selectOrg, signOut, profile, memberships } = useAuth()
+  const { refresh, selectOrg, signOut, profile, memberships, isSuperAdmin } = useAuth()
   const [type, setType] = useState<OrgType>('school')
   const [form, setForm] = useState({ name: '', address: '', phone: '', email: '', timezone: 'Africa/Kinshasa', province: '', city: '' })
   const [days, setDays] = useState<number[]>(DEFAULT_WORKING_DAYS)
@@ -54,7 +54,10 @@ export function OnboardingPage() {
     <div className="min-h-full bg-slate-50">
       <header className="flex items-center justify-between border-b border-slate-200 bg-white px-5 py-3">
         <Logo />
-        <Button variant="ghost" onClick={signOut}><LogOut className="h-4 w-4" /> Déconnexion</Button>
+        <div className="flex items-center gap-2">
+          {isSuperAdmin && <Link to="/platform" className="rounded-lg px-3 py-2 text-sm font-medium text-electric-600 hover:bg-slate-100">Super administration</Link>}
+          <Button variant="ghost" onClick={signOut}><LogOut className="h-4 w-4" /> Déconnexion</Button>
+        </div>
       </header>
       <main className="mx-auto max-w-3xl p-5">
         <h1 className="text-2xl font-bold text-navy-900">Bienvenue{profile?.full_name ? `, ${profile.full_name}` : ''} 👋</h1>
