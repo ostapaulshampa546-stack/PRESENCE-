@@ -434,6 +434,35 @@ const kinshasaNow = (offsetMin = 0) => sql(`select to_char((now() at time zone '
   assert(r2.status === 403 && sql(`select plan || '|' || member_limit from organizations where id='${orgId}'`) === 'free|100', 'offre modifiable par l\'administrateur : HTTP ' + r2.status)
   ok('samedi facultatif : désactivé par défaut, activable dans Paramètres (et à la création), grisé ou non dans la feuille, clôture bloquée un samedi fermé ; offre non modifiable par l\'administrateur')
 
+  // Après un scan : accès direct à la personne (fiche de présence + ligne dans le tableau)
+  const kasId = sql(`select id from people where org_id='${orgId}' and last_name='Kasongo'`)
+  sql(`update attendance set check_in = now() - interval '60 minutes', check_out = now() - interval '10 minutes' where person_id='${kasId}'`)
+  await page.goto(BASE + '/scan')
+  await page.getByRole('button', { name: 'Matricule' }).click()
+  await page.locator('#manual').fill(sql(`select matricule from people where id='${kasId}'`))
+  await page.keyboard.press('Enter')
+  await page.getByText('Retour enregistré').waitFor()
+  await page.getByRole('link', { name: 'Ouvrir sa fiche de présence' }).click()
+  await page.waitForURL(`**/people/${kasId}`)
+  await page.getByRole('heading', { name: 'Kasongo Ruth-Esther' }).waitFor()
+  const todayCell = page.locator(`[data-day="${todayIso}"]`)
+  await todayCell.waitFor()
+  assert(['P', 'R'].includes(await todayCell.getAttribute('data-code')), 'présence du jour absente du calendrier de la fiche')
+  await page.getByText('Historique des pointages').waitFor()
+  assert(await page.locator('tbody tr').count() >= 1, 'historique vide')
+  await page.screenshot({ path: path.join(SHOTS, '13-fiche-presence.png') })
+  await page.getByRole('link', { name: 'Voir dans le tableau du jour' }).click()
+  await page.waitForURL(/\/attendance\?focus=/)
+  await page.locator(`#row-${kasId}[data-highlight="true"]`).waitFor()
+  // Un scan fait sur un autre appareil met en évidence la ligne de la personne, en direct
+  const mukId = sql(`select id from people where org_id='${orgId}' and last_name='Mukendi'`)
+  sql(`update attendance set check_in = now() - interval '60 minutes', check_out = now() - interval '10 minutes' where person_id='${mukId}'`)
+  await page.waitForTimeout(1000)
+  const rr = await rpc(adminTok, 'record_scan', { p_org: orgId, p_value: 'SP1:' + sql(`select qr_token from people where id='${mukId}'`), p_method: 'qr' })
+  assert(rr.body.result === 'return', 'scan distant : ' + JSON.stringify(rr.body))
+  await page.locator(`#row-${mukId}[data-highlight="true"]`).waitFor({ timeout: 10000 })
+  ok('après un scan : bouton vers la fiche de présence de la personne (calendrier, historique), ligne mise en évidence dans le tableau, et en direct quand un autre appareil scanne')
+
   // =====================================================================
   // 9. Demandes : refus avec motif, justificatif joint et consultable
   // =====================================================================

@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
+import { Link, useSearchParams } from 'react-router-dom'
 import { Download, Printer, Lock, ChevronLeft, ChevronRight, Check, X } from 'lucide-react'
 import { PieChart, Pie, Cell, ResponsiveContainer } from 'recharts'
 import { supabase, errorMessage, type Tables } from '../lib/supabase'
@@ -27,6 +28,15 @@ export function AttendancePage() {
   const [att, setAtt] = useState<Att[]>([])
   const [closing, setClosing] = useState(false)
   const editable = can.editAttendance(role)
+  const [params] = useSearchParams()
+  const focusId = params.get('focus')
+  // Lignes mises en évidence : personne qui vient de pointer, ou personne demandée (?focus=)
+  const [flash, setFlash] = useState<Record<string, number>>({})
+  const highlight = useCallback((pid: string) => {
+    const t = Date.now()
+    setFlash((f) => ({ ...f, [pid]: t }))
+    setTimeout(() => setFlash((f) => (f[pid] === t ? Object.fromEntries(Object.entries(f).filter(([k]) => k !== pid)) : f)), 6000)
+  }, [])
   const dow = isoWeekday(day)
   const openDay = org.working_days.includes(dow)
 
@@ -41,10 +51,22 @@ export function AttendancePage() {
   useEffect(() => {
     load()
     const ch = supabase.channel(`att-${org.id}-${day}`)
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'attendance', filter: `org_id=eq.${org.id}` }, () => load())
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'attendance', filter: `org_id=eq.${org.id}` }, (payload) => {
+        const pid = (payload.new as { person_id?: string; day?: string } | null)?.person_id
+        if (pid && (payload.new as { day?: string }).day === day) highlight(pid)
+        load()
+      })
       .subscribe()
     return () => { supabase.removeChannel(ch) }
-  }, [load, org.id, day])
+  }, [load, org.id, day, highlight])
+
+  // ?focus=<personne> : défile jusqu'à sa ligne et la met en évidence
+  const focusReady = !!people && !!focusId && people.some((p) => p.id === focusId)
+  useEffect(() => {
+    if (!focusReady || !focusId) return
+    document.getElementById(`row-${focusId}`)?.scrollIntoView({ block: 'center', behavior: 'smooth' })
+    highlight(focusId)
+  }, [focusReady, focusId, highlight])
 
   const rows = useMemo(() => (people ?? []).map((p) => ({ p, a: att.filter((x) => x.person_id === p.id) })), [people, att])
   const summary = useMemo(() => {
@@ -124,9 +146,9 @@ export function AttendancePage() {
                   {rows.map(({ p, a }, i) => {
                     const x = a[0]
                     return (
-                      <tr key={p.id}>
+                      <tr key={p.id} id={`row-${p.id}`} data-highlight={flash[p.id] ? 'true' : undefined} className={`transition-colors duration-700 ${flash[p.id] ? 'bg-emerald-50 outline outline-2 -outline-offset-2 outline-emerald-400' : ''}`}>
                         <td className="px-3 py-2 text-slate-400">{i + 1}</td>
-                        <td className="px-3 py-2"><div className="font-medium text-navy-900">{fullName(p)}</div><div className="font-mono text-xs text-slate-400">{p.matricule}</div></td>
+                        <td className="px-3 py-2"><Link to={`/people/${p.id}`} className="font-medium text-navy-900 hover:text-electric-600 hover:underline">{fullName(p)}</Link><div className="font-mono text-xs text-slate-400">{p.matricule}</div></td>
                         <td className="px-2 py-2 text-center">
                           <MarkCell kind="present" on={isPresent(x?.status)} editable={editable} name={fullName(p)}
                             hint={x?.status === 'late' ? `retard ${fmtMinutes(x.late_minutes)}` : undefined}

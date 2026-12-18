@@ -120,7 +120,7 @@ export function PeoplePage() {
                     <td className="px-4 py-2">
                       <div className="flex items-center gap-3">
                         <Avatar path={p.photo_path} name={fullName(p)} size={36} />
-                        <div><div className="font-medium text-navy-900">{fullName(p)}</div>{p.job_title && <div className="text-xs text-slate-500">{p.job_title}</div>}</div>
+                        <div><Link to={`/people/${p.id}`} className="font-medium text-navy-900 hover:text-electric-600 hover:underline" title="Fiche de présence">{fullName(p)}</Link>{p.job_title && <div className="text-xs text-slate-500">{p.job_title}</div>}</div>
                       </div>
                     </td>
                     <td className="px-4 py-2 font-mono text-xs">{p.matricule ?? <span className="text-slate-400">—</span>}</td>

@@ -9,6 +9,7 @@ import { ForgotPasswordPage, LoginPage, ResetPasswordPage, SignupPage } from './
 import { OnboardingPage } from './pages/Onboarding'
 import { DashboardPage } from './pages/Dashboard'
 import { PeoplePage } from './pages/People'
+import { PersonPage } from './pages/Person'
 import { StructurePage } from './pages/Structure'
 import { SchedulesPage } from './pages/Schedules'
 import { ScannerPage } from './pages/Scanner'
@@ -63,6 +64,7 @@ function Routing() {
         <Route path="scan" element={<Allow when={can.scan}><ScannerPage /></Allow>} />
         <Route path="attendance" element={<Allow when={can.viewOrgData}><AttendancePage /></Allow>} />
         <Route path="people" element={<Allow when={can.viewOrgData}><PeoplePage /></Allow>} />
+        <Route path="people/:id" element={<Allow when={can.viewOrgData}><PersonPage /></Allow>} />
         <Route path="structure" element={<Allow when={can.viewOrgData}><StructurePage /></Allow>} />
         <Route path="schedules" element={<Allow when={can.viewOrgData}><SchedulesPage /></Allow>} />
         <Route path="cards" element={<Allow when={can.manageMembers}><CardsPage /></Allow>} />

@@ -4,6 +4,7 @@ import { supabase, errorMessage } from '../lib/supabase'
 import { useOrg } from '../context/AuthContext'
 import { Avatar, Button, Card, PageHeader } from '../components/ui'
 import { fmtTime } from '../lib/format'
+import { Link } from 'react-router-dom'
 import { decodeReaderInput } from '../lib/reader'
 
 type ScanResult = {
@@ -196,6 +197,12 @@ export function ScannerPage() {
               <p className="mt-3 text-sm font-medium">{result.message}</p>
               {(result.check_in || result.check_out) && (
                 <p className="mt-1 text-sm">Arrivée : {fmtTime(result.check_in, org.timezone)} · Départ : {fmtTime(result.check_out, org.timezone)}{result.schedule ? ` · ${result.schedule}` : ''}</p>
+              )}
+              {result.person && (
+                <div className="mt-4 flex flex-wrap gap-2">
+                  <Link to={`/people/${result.person.id}`} className="inline-flex items-center gap-1.5 rounded-lg bg-navy-900 px-3 py-2 text-sm font-semibold text-white hover:bg-navy-800">Ouvrir sa fiche de présence</Link>
+                  <Link to={`/attendance?focus=${result.person.id}`} className="inline-flex items-center gap-1.5 rounded-lg border border-current/30 bg-white/70 px-3 py-2 text-sm font-semibold hover:bg-white">Voir dans le tableau</Link>
+                </div>
               )}
               <Button variant="secondary" className="mt-4" onClick={() => { setResult(null); lastRef.current = { value: '', at: 0 }; inputRef.current?.focus() }}><RotateCcw className="h-4 w-4" /> Nouveau scan</Button>
             </div>
