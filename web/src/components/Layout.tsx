@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useState, type ReactNode } from 'react'
 import { NavLink, Outlet, useNavigate } from 'react-router-dom'
 import {
   LayoutDashboard, Users, Network, Clock, ScanLine, IdCard, ClipboardList, FileCheck2, BarChart3, Sparkles,
@@ -7,6 +7,7 @@ import {
 import { useAuth } from '../context/AuthContext'
 import { can, ROLE_LABELS, VOCAB, type Role } from '../lib/labels'
 import { Logo } from './Logo'
+import { daysLeft, effectiveStatus, periodEnd } from '../lib/subscription'
 
 type Item = { to: string; label: string; icon: typeof Users; show: (r?: Role) => boolean; mobile?: boolean }
 
@@ -98,6 +99,7 @@ export function Layout() {
         </header>
         <main className="flex-1 overflow-y-auto p-4 pb-24 sm:p-6 lg:pb-6">
           <OfflineBanner />
+          <SubscriptionBanner />
           <div className="mx-auto max-w-7xl"><Outlet /></div>
         </main>
         <nav className="no-print fixed inset-x-0 bottom-0 z-30 flex border-t border-slate-200 bg-white lg:hidden">
@@ -127,4 +129,20 @@ function OfflineBanner() {
       <b>Pas de connexion internet.</b> Le <NavLink to="/scan" className="font-semibold underline">scanner</NavLink> continue de fonctionner : les pointages sont gardés sur cet appareil et envoyés automatiquement au retour du réseau. Les autres pages ont besoin du réseau.
     </div>
   )
+}
+
+/** Rappel d'abonnement pour les responsables (paiement direct à SMART PRESENCE). */
+function SubscriptionBanner() {
+  const { org, role } = useAuth()
+  if (!org || !(role === 'org_admin' || role === 'director' || role === 'hr_manager')) return null
+  const status = effectiveStatus(org)
+  const left = daysLeft(periodEnd(org))
+  const link = role === 'hr_manager' ? null : <NavLink to="/settings" className="font-semibold underline">Voir comment payer</NavLink>
+  let text: ReactNode = null, tone = 'border-amber-300 bg-amber-50 text-amber-900'
+  if (status === 'canceled') { text = <><b>Compte suspendu.</b> Les pointages sont bloqués. Contactez SMART PRESENCE pour régulariser l'abonnement.</>; tone = 'border-rose-300 bg-rose-50 text-rose-800' }
+  else if (status === 'past_due') text = <><b>Abonnement à renouveler.</b> {org.paid_until ? "La période payée est terminée." : "La période d'essai est terminée."} Réglez l'abonnement directement auprès de SMART PRESENCE. {link}</>
+  else if (status === 'active' && left !== null && left <= 7) text = <><b>L'abonnement se termine dans {left} jour{left > 1 ? 's' : ''}.</b> Pensez à le renouveler. {link}</>
+  else if (status === 'trialing' && left !== null && left <= 7) text = <><b>Fin de l'essai gratuit dans {left} jour{left > 1 ? 's' : ''}.</b> {link}</>
+  if (!text) return null
+  return <div role="status" data-testid="subscription-banner" className={`no-print mx-auto mb-4 max-w-7xl rounded-xl border px-4 py-2 text-sm ${tone}`}>{text}</div>
 }

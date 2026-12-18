@@ -2,7 +2,7 @@
 // Couvre : gestion des membres, structure, horaires, régénération de QR, corrections manuelles,
 // refus de demande, pièce jointe, exports, impression, temps réel, scans simultanés,
 // réinitialisation du mot de passe (e-mail via Mailpit), changement d'organisation,
-// super administration, université et congés en entreprise.
+// super administration (abonnement payé directement), université et congés en entreprise.
 // Prérequis : `supabase start` (avec Mailpit), `npm run dev` (port 5173), psql dans le PATH.
 // Lancement : node web/e2e/e2e-extended.cjs
 const { chromium } = require('playwright')
@@ -679,15 +679,68 @@ const kinshasaNow = (offsetMin = 0) => sql(`select to_char((now() at time zone '
   sql(`insert into platform_admins (user_id) select id from auth.users where email='${ADMIN}' on conflict do nothing`)
   await page.reload()
   await page.getByRole('link', { name: 'Super administration' }).click()
+  // Tarif et instructions de paiement (paiement direct, sans agrégateur)
+  assert(await page.getByLabel('Prix mensuel').inputValue() === '50', 'prix par défaut différent de 50')
+  await page.getByLabel('Instructions de paiement montrées aux clients').fill('Paiement au bureau SMART PRESENCE (test E2E)')
+  await page.locator('form', { hasText: 'Prix mensuel' }).getByRole('button', { name: 'Enregistrer' }).click()
+  await page.getByText('Tarif et instructions de paiement enregistrés').waitFor()
   const row = page.locator('tr', { hasText: ORG })
   await row.waitFor()
-  await row.locator('select').first().selectOption('premium')
+  // Paiement de 3 mois reçu en Mobile Money
+  await row.getByRole('button', { name: 'Enregistrer un paiement' }).click()
+  let pm = modal(page)
+  await pm.getByLabel('Durée payée').selectOption('3')
+  assert(await pm.getByLabel('Montant reçu (USD)').inputValue() === '150', 'montant non calculé (3 x 50)')
+  await pm.getByLabel('Moyen de paiement').selectOption({ label: 'Mobile Money' })
+  await pm.getByLabel('Référence (n° de transaction, reçu…)').fill('MP-E2E-001')
+  await pm.getByRole('button', { name: 'Enregistrer le paiement' }).click()
+  await page.getByText(`Paiement enregistré : ${ORG} est actif jusqu'au`).waitFor()
+  await pm.waitFor({ state: 'detached' })
+  assert(sql(`select subscription_status || '|' || (paid_until between now() + interval '88 days' and now() + interval '93 days') from organizations where id='${orgId}'`) === 'active|true', 'paiement de 3 mois non appliqué')
+  await row.getByTestId('org-status').getByText('Actif').waitFor()
+  // Second paiement saisi par erreur, puis annulé : la date de fin revient à 3 mois
+  const until3 = sql(`select paid_until from organizations where id='${orgId}'`)
+  await row.getByRole('button', { name: 'Enregistrer un paiement' }).click()
+  pm = modal(page)
+  await pm.getByLabel('Moyen de paiement').selectOption({ label: 'Espèces' })
+  await pm.getByRole('button', { name: 'Enregistrer le paiement' }).click()
+  await pm.waitFor({ state: 'detached' })
+  assert(sql(`select paid_until > '${until3}'::timestamptz + interval '27 days' from organizations where id='${orgId}'`) === 't', 'second paiement non cumulé')
+  await row.getByRole('button', { name: 'Historique' }).click()
+  pm = modal(page)
+  await pm.getByTestId('payment-history').getByText('MP-E2E-001', { exact: false }).waitFor()
+  // Le gestionnaire global de la page répond aux invites avec un motif
+  await pm.getByRole('button', { name: 'Annuler ce paiement' }).first().click()
+  await page.getByText('Paiement annulé, date de fin recalculée').waitFor()
+  await pm.getByText('annulé : Absence non justifiée par un document').waitFor()
+  assert(sql(`select paid_until = '${until3}'::timestamptz from organizations where id='${orgId}'`) === 't', 'date de fin non recalculée après annulation')
+  await pm.getByRole('button', { name: 'Fermer' }).click().catch(() => page.keyboard.press('Escape'))
+  // Limite de membres
+  await row.getByLabel(`Limite de membres de ${ORG}`).selectOption('5000')
   await page.getByText(`Abonnement de ${ORG} mis à jour`).waitFor()
-  await row.locator('select').nth(1).selectOption('active')
-  await page.getByText(`Abonnement de ${ORG} mis à jour`).first().waitFor()
-  await page.waitForTimeout(500)
-  assert(sql(`select plan || '|' || member_limit || '|' || subscription_status from organizations where id='${orgId}'`) === 'premium|5000|active', 'offre non mise à jour')
-  ok('super administration : offre passée en Premium (5000 membres), statut actif')
+  await page.waitForTimeout(400)
+  assert(sql(`select member_limit || '|' || subscription_status from organizations where id='${orgId}'`) === '5000|active', 'limite non mise à jour')
+  await page.screenshot({ path: path.join(SHOTS, 'super-admin-paiements.png'), fullPage: true })
+  // Côté client : statut, date de fin, instructions et reçus
+  await page.goto(BASE + '/settings')
+  const card = page.getByTestId('subscription-card')
+  await card.getByText('50 $ / mois').waitFor()
+  await card.getByTestId('subscription-status').getByText('Actif').waitFor()
+  await card.getByTestId('payment-instructions').getByText('Paiement au bureau SMART PRESENCE (test E2E)').waitFor()
+  await card.getByTestId('payments-list').getByText('150 $').waitFor()
+  await card.getByTestId('payments-list').getByText('Mobile Money', { exact: false }).first().waitFor()
+  await page.screenshot({ path: path.join(SHOTS, 'abonnement-client.png'), fullPage: true })
+  // Rappel avant échéance puis expiration
+  sql(`update organizations set paid_until = now() + interval '3 days' where id='${orgId}'`)
+  await page.reload()
+  await page.getByTestId('subscription-banner').getByText("L'abonnement se termine dans 3 jours").waitFor()
+  sql(`update organizations set paid_until = now() - interval '1 hour' where id='${orgId}'`)
+  await page.reload()
+  await page.getByTestId('subscription-banner').getByText('Abonnement à renouveler').waitFor()
+  await card.getByTestId('subscription-status').getByText('Paiement en retard').waitFor()
+  assert(sql(`select subscription_status from organizations where id='${orgId}'`) === 'past_due', 'statut non passé en retard')
+  sql(`update organizations set paid_until = '${until3}', subscription_status = 'active' where id='${orgId}'`)
+  ok('abonnement 50 $/mois payé directement : paiement Mobile Money de 3 mois, annulation d\'une saisie, reçus et instructions côté client, rappel et expiration')
 
   // =====================================================================
   // 13. Université : facultés, départements, promotions, cours, présence au cours

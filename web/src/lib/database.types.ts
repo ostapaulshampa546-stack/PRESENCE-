@@ -131,14 +131,14 @@ isOneToOne: false
                   ]
                 },"organizations": {
                   Row: {
-                    "academic_year": string | null,"address": string | null,"country": string | null,"created_at": string,"created_by": string | null,"default_end_time": string,"default_start_time": string,"email": string | null,"id": string,"late_tolerance_minutes": number,"logo_path": string | null,"member_limit": number,"min_scan_interval_minutes": number,"name": string,"phone": string | null,"plan": Database["public"]['Enums']["subscription_plan"],"subscription_status": string,"timezone": string,"trial_ends_at": string | null,"type": Database["public"]['Enums']["org_type"],"working_days": (number)[]
+                    "academic_year": string | null,"address": string | null,"country": string | null,"created_at": string,"created_by": string | null,"default_end_time": string,"default_start_time": string,"email": string | null,"id": string,"late_tolerance_minutes": number,"logo_path": string | null,"member_limit": number,"min_scan_interval_minutes": number,"name": string,"paid_until": string | null,"phone": string | null,"plan": Database["public"]['Enums']["subscription_plan"],"subscription_status": string,"timezone": string,"trial_ends_at": string | null,"type": Database["public"]['Enums']["org_type"],"working_days": (number)[]
                   }
                   ComputedFields: never
                   Insert: {
-                    "academic_year"?: string | null,"address"?: string | null,"country"?: string | null,"created_at"?: string,"created_by"?: string | null,"default_end_time"?: string,"default_start_time"?: string,"email"?: string | null,"id"?: string,"late_tolerance_minutes"?: number,"logo_path"?: string | null,"member_limit"?: number,"min_scan_interval_minutes"?: number,"name": string,"phone"?: string | null,"plan"?: Database["public"]['Enums']["subscription_plan"],"subscription_status"?: string,"timezone"?: string,"trial_ends_at"?: string | null,"type": Database["public"]['Enums']["org_type"],"working_days"?: (number)[]
+                    "academic_year"?: string | null,"address"?: string | null,"country"?: string | null,"created_at"?: string,"created_by"?: string | null,"default_end_time"?: string,"default_start_time"?: string,"email"?: string | null,"id"?: string,"late_tolerance_minutes"?: number,"logo_path"?: string | null,"member_limit"?: number,"min_scan_interval_minutes"?: number,"name": string,"paid_until"?: string | null,"phone"?: string | null,"plan"?: Database["public"]['Enums']["subscription_plan"],"subscription_status"?: string,"timezone"?: string,"trial_ends_at"?: string | null,"type": Database["public"]['Enums']["org_type"],"working_days"?: (number)[]
                   }
                   Update: {
-                    "academic_year"?: string | null,"address"?: string | null,"country"?: string | null,"created_at"?: string,"created_by"?: string | null,"default_end_time"?: string,"default_start_time"?: string,"email"?: string | null,"id"?: string,"late_tolerance_minutes"?: number,"logo_path"?: string | null,"member_limit"?: number,"min_scan_interval_minutes"?: number,"name"?: string,"phone"?: string | null,"plan"?: Database["public"]['Enums']["subscription_plan"],"subscription_status"?: string,"timezone"?: string,"trial_ends_at"?: string | null,"type"?: Database["public"]['Enums']["org_type"],"working_days"?: (number)[]
+                    "academic_year"?: string | null,"address"?: string | null,"country"?: string | null,"created_at"?: string,"created_by"?: string | null,"default_end_time"?: string,"default_start_time"?: string,"email"?: string | null,"id"?: string,"late_tolerance_minutes"?: number,"logo_path"?: string | null,"member_limit"?: number,"min_scan_interval_minutes"?: number,"name"?: string,"paid_until"?: string | null,"phone"?: string | null,"plan"?: Database["public"]['Enums']["subscription_plan"],"subscription_status"?: string,"timezone"?: string,"trial_ends_at"?: string | null,"type"?: Database["public"]['Enums']["org_type"],"working_days"?: (number)[]
                   }
                   Relationships: [
                     
@@ -185,6 +185,20 @@ isOneToOne: false
                   }
                   Update: {
                     "created_at"?: string,"user_id"?: string
+                  }
+                  Relationships: [
+                    
+                  ]
+                },"platform_settings": {
+                  Row: {
+                    "currency": string,"id": boolean,"monthly_price": number,"payment_instructions": string,"updated_at": string,"updated_by": string | null
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "currency"?: string,"id"?: boolean,"monthly_price"?: number,"payment_instructions"?: string,"updated_at"?: string,"updated_by"?: string | null
+                  }
+                  Update: {
+                    "currency"?: string,"id"?: boolean,"monthly_price"?: number,"payment_instructions"?: string,"updated_at"?: string,"updated_by"?: string | null
                   }
                   Relationships: [
                     
@@ -261,6 +275,26 @@ isOneToOne: false
       referencedColumns: ["id"]
     }
                   ]
+                },"subscription_payments": {
+                  Row: {
+                    "amount": number,"created_at": string,"currency": string,"id": string,"method": string,"months": number,"note": string | null,"org_id": string,"paid_on": string,"period_end": string,"period_start": string,"recorded_by": string | null,"reference": string | null,"void_reason": string | null,"voided_at": string | null,"voided_by": string | null
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "amount": number,"created_at"?: string,"currency": string,"id"?: string,"method": string,"months": number,"note"?: string | null,"org_id": string,"paid_on"?: string,"period_end": string,"period_start": string,"recorded_by"?: string | null,"reference"?: string | null,"void_reason"?: string | null,"voided_at"?: string | null,"voided_by"?: string | null
+                  }
+                  Update: {
+                    "amount"?: number,"created_at"?: string,"currency"?: string,"id"?: string,"method"?: string,"months"?: number,"note"?: string | null,"org_id"?: string,"paid_on"?: string,"period_end"?: string,"period_start"?: string,"recorded_by"?: string | null,"reference"?: string | null,"void_reason"?: string | null,"voided_at"?: string | null,"voided_by"?: string | null
+                  }
+                  Relationships: [
+                    {
+      foreignKeyName: "subscription_payments_org_id_fkey"
+      columns: ["org_id"]
+isOneToOne: false
+      referencedRelation: "organizations"
+      referencedColumns: ["id"]
+    }
+                  ]
                 },"units": {
                   Row: {
                     "code": string | null,"created_at": string,"id": string,"kind": string,"manager_person_id": string | null,"name": string,"org_id": string,"parent_id": string | null
@@ -314,6 +348,9 @@ isOneToOne: false
 "dashboard_stats":
 { Args: { "p_day"?: string,"p_org": string,"p_unit"?: string }; Returns: Json
                            },
+"effective_subscription_status":
+{ Args: { "p_paid_until": string,"p_status": string,"p_trial_ends": string }; Returns: string
+                           },
 "generate_matricules":
 { Args: { "p_org": string,"p_prefix"?: string,"p_unit"?: string }; Returns: number
                            },
@@ -337,6 +374,9 @@ isOneToOne: false
               "days": Json,"matricule": string,"name": string,"person_id": string,"unit": string
             }[]
                            },
+"org_subscription":
+{ Args: { "p_org": string }; Returns: Json
+                           },
 "org_users":
 { Args: { "p_org": string }; Returns: {
               "created_at": string,"email": string,"full_name": string,"role": Database["public"]['Enums']["app_role"],"user_id": string
@@ -348,8 +388,39 @@ isOneToOne: false
 "platform_overview":
 { Args: Record<PropertyKey, never>; Returns: Json
                            },
+"recompute_paid_until":
+{ Args: { "p_org": string }; Returns: string
+                           },
 "record_scan":
 { Args: { "p_at"?: string,"p_client_id"?: string,"p_device"?: string,"p_method"?: Database["public"]['Enums']["scan_method"],"p_org": string,"p_value": string }; Returns: Json
+                           },
+"record_subscription_payment":
+{ Args: { "p_amount": number,"p_method": string,"p_months": number,"p_note"?: string,"p_org": string,"p_paid_on"?: string,"p_reference"?: string }; Returns: {
+              "amount": number,
+"created_at": string,
+"currency": string,
+"id": string,
+"method": string,
+"months": number,
+"note": string | null,
+"org_id": string,
+"paid_on": string,
+"period_end": string,
+"period_start": string,
+"recorded_by": string | null,
+"reference": string | null,
+"void_reason": string | null,
+"voided_at": string | null,
+"voided_by": string | null
+            }
+                          SetofOptions: {
+        from: "*"
+        to: "subscription_payments"
+        isOneToOne: true
+        isSetofReturn: false
+      } },
+"refresh_subscription_statuses":
+{ Args: Record<PropertyKey, never>; Returns: number
                            },
 "regenerate_parent_link":
 { Args: { "p_person": string }; Returns: string
@@ -360,8 +431,26 @@ isOneToOne: false
 "set_org_plan":
 { Args: { "p_limit": number,"p_org": string,"p_plan": Database["public"]['Enums']["subscription_plan"],"p_status": string }; Returns: undefined
                            },
+"set_platform_settings":
+{ Args: { "p_currency": string,"p_monthly_price": number,"p_payment_instructions": string }; Returns: {
+              "currency": string,
+"id": boolean,
+"monthly_price": number,
+"payment_instructions": string,
+"updated_at": string,
+"updated_by": string | null
+            }
+                          SetofOptions: {
+        from: "*"
+        to: "platform_settings"
+        isOneToOne: true
+        isSetofReturn: false
+      } },
 "storage_org":
 { Args: { "p_name": string }; Returns: string
+                           },
+"void_subscription_payment":
+{ Args: { "p_payment": string,"p_reason": string }; Returns: undefined
                            }
           }
           Enums: {

@@ -27,7 +27,7 @@ tableaux de bord en temps réel, justifications, congés, rapports et assistant 
 | **Rôles** | Super administrateur, administrateur d'établissement, directeur, responsable RH, enseignant, professeur, surveillant, employé, étudiant, élève. Permissions appliquées **dans la base** (RLS + fonctions), l'interface ne fait que masquer. |
 | **Utilisateurs** | Invitations **envoyées automatiquement par e-mail** (modèle en français, Edge Function `send-invitation`) : la personne clique sur le lien, choisit son mot de passe et arrive directement dans l'établissement avec son rôle (et sa fiche, pour un élève ou un employé). Suivi de l'envoi, bouton « Renvoyer » (1 envoi par minute au plus), compte déjà existant rattaché sans e-mail à sa prochaine connexion. |
 | **Espace personnel** | L'élève, l'étudiant ou l'employé voit sa carte, son historique et dépose ses demandes. |
-| **Abonnement** | Offres et limite de membres appliquées par la base. Pointage suspendu si l'abonnement est résilié. Gestion par le super administrateur. |
+| **Abonnement (50 $ / mois, payé directement)** | Pas d'agrégateur ni de paiement en ligne : le client paie directement SMART PRESENCE (espèces, Mobile Money, virement). Le super administrateur **enregistre le paiement reçu** (durée, montant, moyen, référence) : l'abonnement est prolongé à partir de la fin déjà payée, sans trou ni chevauchement. Une saisie erronée peut être annulée (motif obligatoire, date de fin recalculée). Tout est journalisé. Le client voit dans Paramètres son statut, la date de fin, les **instructions de paiement** (saisies par le super administrateur) et ses reçus ; un bandeau le prévient 7 jours avant l'échéance puis à l'expiration (« Paiement en retard »). Le prix, la devise et la limite de membres sont modifiables par le super administrateur ; une suspension bloque les pointages. |
 | **Sécurité / traçabilité** | Journal d'activité automatique (créations, modifications, suppressions, clôtures), sessions Supabase Auth, validation des formulaires côté client **et** contraintes côté base. |
 
 ## Architecture
@@ -90,7 +90,7 @@ Sans clé, l'interface affiche un message clair et l'analyse automatique reste d
 ## Tests
 
 ```bash
-# Sécurité (isolation multi-tenant, rôles) et logique de pointage — 79 vérifications
+# Sécurité (isolation multi-tenant, rôles) et logique de pointage — 98 vérifications
 psql "postgresql://postgres:postgres@127.0.0.1:54322/postgres" -v ON_ERROR_STOP=1 -f supabase/tests/security_and_logic.sql
 
 # Parcours complet dans un vrai navigateur — 24 étapes (nécessite `supabase start` et `npm run dev`)
@@ -99,7 +99,7 @@ node web/e2e/e2e.cjs
 # Parcours étendu — 29 étapes : structure, horaires, édition/archivage/suppression de membres,
 # exports CSV, carte perdue (QR régénéré), badge, 10 scans simultanés, temps réel,
 # correction manuelle, colonnes Présent / Absent, impression, retour après départ, feuille mensuelle, samedi facultatif, lecteur QR externe (USB / sans fil), fiche de présence après scan, suivi parent WhatsApp (page publique, lien révocable), invitations par e-mail (lu dans Mailpit), justificatif PDF + refus, mot de passe oublié (e-mail lu
-# dans Mailpit, http://127.0.0.1:54324), multi-organisation, super admin, université, entreprise
+# dans Mailpit, http://127.0.0.1:54324), multi-organisation, abonnement payé directement (paiement enregistré, annulation, reçus, rappel), université, entreprise
 node web/e2e/e2e-extended.cjs
 
 # Mode hors-ligne — 6 étapes, sur la version de production (service worker actif)
@@ -120,7 +120,7 @@ cd web && npm run build
 
 ## Limites actuelles (prochaines étapes)
 
-- **Paiement en ligne** des abonnements non intégré : le changement d'offre est fait par le super administrateur.
+- **Paiement en ligne** volontairement absent : les abonnements sont payés directement et enregistrés par le super administrateur. Un compte « Paiement en retard » continue de pointer ; seule la suspension (manuelle) bloque les pointages.
 - **E-mails en production** : le serveur d'e-mails intégré de Supabase n'envoie qu'aux membres de l'équipe du projet Supabase, avec une limite très basse (quelques e-mails par heure). Pour inviter de vrais utilisateurs, configurez un SMTP (Brevo, Resend, Mailjet…) dans Supabase → Authentication → Emails → SMTP Settings, et collez le modèle `supabase/templates/invite.html` dans « Invite user » (sujet : `Invitation à rejoindre {{ .Data.invited_org }} sur SMART PRESENCE`).
 - **Double authentification (2FA)** : non activée dans l'interface (Supabase Auth la prend en charge, à brancher).
 - **Export Excel** au format CSV (s'ouvre dans Excel) ; export PDF via l'impression du navigateur.

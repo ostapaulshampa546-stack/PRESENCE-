@@ -256,6 +256,31 @@ set local role authenticated;
 -- Journal d'activité
 select pg_temp.check((select count(*) from public.audit_logs where org_id = (select v from ids where k = 'org1')) >= 5, 'journal d''activité alimenté');
 
+-- ---------------- Abonnement payé directement (sans agrégateur)
+select pg_temp.check((select monthly_price = 50 and currency = 'USD' from public.platform_settings), 'abonnement : 50 USD par mois, lisible par les clients');
+do $$ begin
+  perform public.record_subscription_payment((select v from ids where k = 'org1'), 1, 50, 'cash');
+  raise exception 'ÉCHEC : un administrateur d''organisation enregistre son propre paiement';
+exception when insufficient_privilege then raise notice 'OK : abonnement : seul SMART PRESENCE enregistre un paiement';
+end $$;
+do $$ begin
+  update public.organizations set paid_until = now() + interval '5 years' where id = (select v from ids where k = 'org1');
+  raise exception 'ÉCHEC : paid_until modifié directement';
+exception when insufficient_privilege then raise notice 'OK : abonnement : date de fin non modifiable par le client';
+end $$;
+do $$ begin
+  perform public.set_platform_settings(0, 'USD', 'gratuit');
+  raise exception 'ÉCHEC : prix modifié par un client';
+exception when insufficient_privilege then raise notice 'OK : abonnement : prix non modifiable par un client';
+end $$;
+do $$ begin
+  insert into public.subscription_payments (org_id, amount, currency, method, months, period_start, period_end)
+  values ((select v from ids where k = 'org1'), 50, 'USD', 'cash', 12, now(), now() + interval '1 year');
+  raise exception 'ÉCHEC : insertion directe d''un paiement';
+exception when insufficient_privilege then raise notice 'OK : abonnement : pas d''insertion directe de paiement';
+end $$;
+select pg_temp.check(public.org_subscription((select v from ids where k = 'org1')) ->> 'status' = 'active' and public.org_subscription((select v from ids where k = 'org1')) ->> 'monthly_price' = '50.00', 'abonnement : statut et prix visibles par l''administrateur');
+
 -- Super admin
 do $$ begin
   perform public.platform_overview();
@@ -266,6 +291,64 @@ reset role;
 insert into public.platform_admins values ('00000000-0000-0000-0000-0000000000a1');
 set local role authenticated;
 select pg_temp.check(jsonb_array_length(public.platform_overview()) >= 2, 'le super administrateur voit toutes les organisations');
+
+-- Paiements reçus, enregistrés par le super administrateur
+create temp table pay (k text primary key, v uuid);
+grant select, insert on pay to authenticated;
+insert into pay select 'p1', (public.record_subscription_payment((select v from ids where k = 'org2'), 1, 50, 'mobile_money', 'MP-0001')).id;
+select pg_temp.check((select subscription_status = 'active' and paid_until between now() + interval '27 days' and now() + interval '32 days' from public.organizations where id = (select v from ids where k = 'org2')),
+  'abonnement : 1 mois payé -> actif jusqu''à dans un mois');
+insert into pay select 'p2', (public.record_subscription_payment((select v from ids where k = 'org2'), 2, 100, 'cash')).id;
+select pg_temp.check((select paid_until between now() + interval '88 days' and now() + interval '93 days' from public.organizations where id = (select v from ids where k = 'org2')),
+  'abonnement : un nouveau paiement prolonge à partir de la fin déjà payée (3 mois)');
+select pg_temp.check((select period_start = (select period_end from public.subscription_payments where id = (select v from pay where k = 'p1')) from public.subscription_payments where id = (select v from pay where k = 'p2')),
+  'abonnement : les périodes se suivent sans trou ni chevauchement');
+do $$ begin
+  perform public.record_subscription_payment((select v from ids where k = 'org2'), 0, 50, 'cash');
+  raise exception 'ÉCHEC : durée nulle acceptée';
+exception when invalid_parameter_value then raise notice 'OK : abonnement : durée invalide refusée';
+end $$;
+do $$ begin
+  perform public.record_subscription_payment((select v from ids where k = 'org2'), 1, 50, 'carte_bancaire');
+  raise exception 'ÉCHEC : moyen de paiement inconnu accepté';
+exception when invalid_parameter_value then raise notice 'OK : abonnement : moyen de paiement inconnu refusé';
+end $$;
+select public.void_subscription_payment((select v from pay where k = 'p2'), 'Saisie en double');
+select pg_temp.check((select paid_until = (select period_end from public.subscription_payments where id = (select v from pay where k = 'p1')) from public.organizations where id = (select v from ids where k = 'org2')),
+  'abonnement : paiement annulé -> date de fin recalculée');
+select pg_temp.check((select count(*) from public.audit_logs where org_id = (select v from ids where k = 'org2') and action in ('subscription_payment', 'subscription_payment_void')) = 3,
+  'abonnement : chaque paiement et annulation est journalisé');
+select pg_temp.check((select monthly_price = 60 and payment_instructions = 'M-Pesa : voir contrat' from public.set_platform_settings(60, 'usd', ' M-Pesa : voir contrat ')), 'abonnement : le super administrateur fixe le prix et les instructions');
+select public.set_platform_settings(50, 'USD', '');
+-- Expiration automatique : période échue -> paiement en retard
+reset role;
+update public.organizations set paid_until = now() - interval '1 day' where id = (select v from ids where k = 'org2');
+set local role authenticated;
+select pg_temp.check((select (o ->> 'subscription_status') = 'past_due' from jsonb_array_elements(public.platform_overview()) o where (o ->> 'id')::uuid = (select v from ids where k = 'org2')),
+  'abonnement : période échue -> paiement en retard');
+reset role;
+select pg_temp.check(public.effective_subscription_status('trialing', null, now() - interval '1 day') = 'past_due'
+  and public.effective_subscription_status('trialing', null, now() + interval '1 day') = 'trialing'
+  and public.effective_subscription_status('canceled', now() + interval '1 month', null) = 'canceled',
+  'abonnement : essai échu -> en retard ; essai en cours conservé ; suspension conservée');
+-- Le client voit ses paiements, pas ceux des autres
+select pg_temp.as_user('00000000-0000-0000-0000-0000000000b1');
+reset role;
+delete from public.platform_admins where user_id = '00000000-0000-0000-0000-0000000000a1';
+set local role authenticated;
+select pg_temp.check((select count(*) from public.subscription_payments) = 2 and jsonb_array_length(public.org_subscription((select v from ids where k = 'org2')) -> 'payments') = 2,
+  'abonnement : l''administrateur voit l''historique de ses paiements');
+do $$ begin
+  perform public.org_subscription((select v from ids where k = 'org1'));
+  raise exception 'ÉCHEC : abonnement d''une autre organisation visible';
+exception when insufficient_privilege then raise notice 'OK : abonnement : celui d''une autre organisation est inaccessible';
+end $$;
+select pg_temp.as_user('00000000-0000-0000-0000-0000000000c1'); -- enseignant de org1
+select pg_temp.check((select count(*) from public.subscription_payments) = 0, 'abonnement : un enseignant ne voit pas les paiements');
+reset role;
+insert into public.platform_admins values ('00000000-0000-0000-0000-0000000000a1');
+set local role authenticated;
+select pg_temp.as_user('00000000-0000-0000-0000-0000000000a1');
 
 -- ---------------- Suivi des parents
 reset role;

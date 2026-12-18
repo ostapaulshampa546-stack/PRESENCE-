@@ -1,21 +1,16 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react'
-import { Save, ShieldCheck, CreditCard, History } from 'lucide-react'
+import { Save, ShieldCheck, History } from 'lucide-react'
 import { supabase, errorMessage, type Tables } from '../lib/supabase'
 import { useAuth, useOrg } from '../context/AuthContext'
-import { Alert, Badge, Button, Card, Field, PageHeader, useToast } from '../components/ui'
+import { Alert, Button, Card, Field, PageHeader, useToast } from '../components/ui'
 import { can, ORG_TYPE_LABELS } from '../lib/labels'
-import { fmtDate, fmtDateTime } from '../lib/format'
+import { fmtDateTime } from '../lib/format'
 import { WorkingDaysPicker } from '../components/WorkingDays'
+import { SubscriptionCard } from '../components/SubscriptionCard'
 
-const PLANS = [
-  { id: 'free', name: 'Essai / Gratuit', limit: 100, price: '0 $' },
-  { id: 'standard', name: 'Standard', limit: 1000, price: '29 $ / mois' },
-  { id: 'premium', name: 'Premium', limit: 5000, price: '79 $ / mois' },
-  { id: 'enterprise', name: 'Entreprise', limit: 100000, price: 'Sur devis' },
-] as const
 
-const ACTIONS: Record<string, string> = { insert: 'Création', update: 'Modification', delete: 'Suppression', close_day: 'Clôture de journée', generate_matricules: 'Génération de matricules', set_plan: "Changement d'abonnement" }
-const ENTITIES: Record<string, string> = { people: 'Membre', units: 'Unité', schedules: 'Horaire', memberships: 'Accès utilisateur', organizations: 'Organisation', absence_requests: 'Demande', invitations: 'Invitation', attendance: 'Présence' }
+const ACTIONS: Record<string, string> = { insert: 'Création', update: 'Modification', delete: 'Suppression', close_day: 'Clôture de journée', generate_matricules: 'Génération de matricules', set_plan: "Changement d'abonnement", subscription_payment: 'Paiement d\'abonnement reçu', subscription_payment_void: 'Paiement d\'abonnement annulé' }
+const ENTITIES: Record<string, string> = { people: 'Membre', units: 'Unité', schedules: 'Horaire', memberships: 'Accès utilisateur', organizations: 'Organisation', absence_requests: 'Demande', invitations: 'Invitation', attendance: 'Présence', subscription_payments: 'Abonnement' }
 
 export function SettingsPage() {
   const { org, role } = useOrg()
@@ -62,7 +57,6 @@ export function SettingsPage() {
   }
 
   const set = (k: keyof typeof f) => (e: React.ChangeEvent<HTMLInputElement>) => setF({ ...f, [k]: e.target.value })
-  const plan = PLANS.find((p) => p.id === org.plan)
 
   return (
     <div>
@@ -98,14 +92,7 @@ export function SettingsPage() {
           </Card>
         )}
         <div className="space-y-4">
-          <Card>
-            <h2 className="mb-2 flex items-center gap-2 font-semibold text-navy-900"><CreditCard className="h-5 w-5 text-electric-600" /> Abonnement</h2>
-            <p className="text-sm">Offre : <b>{plan?.name}</b> <Badge className={org.subscription_status === 'active' ? 'bg-emerald-100 text-emerald-700' : org.subscription_status === 'trialing' ? 'bg-sky-100 text-sky-700' : 'bg-rose-100 text-rose-700'}>{{ trialing: 'Essai', active: 'Actif', past_due: 'Paiement en retard', canceled: 'Annulé' }[org.subscription_status]}</Badge></p>
-            <p className="mt-1 text-sm text-slate-600">Limite : {org.member_limit.toLocaleString('fr-FR')} membres actifs</p>
-            {org.subscription_status === 'trialing' && org.trial_ends_at && <p className="text-sm text-slate-600">Fin de l'essai : {fmtDate(org.trial_ends_at)}</p>}
-            <ul className="mt-3 space-y-1 text-xs text-slate-600">{PLANS.map((p) => <li key={p.id} className={p.id === org.plan ? 'font-bold text-electric-600' : ''}>{p.name} — {p.limit.toLocaleString('fr-FR')} membres — {p.price}</li>)}</ul>
-            <p className="mt-3 text-xs text-slate-500">Pour changer d'offre, contactez l'équipe SMART PRESENCE : le changement est appliqué par le super administrateur (le paiement en ligne n'est pas encore intégré).</p>
-          </Card>
+          <SubscriptionCard orgId={org.id} />
           <Card>
             <h2 className="mb-2 flex items-center gap-2 font-semibold text-navy-900"><ShieldCheck className="h-5 w-5 text-emerald-600" /> Sécurité</h2>
             <ul className="space-y-1 text-sm text-slate-600">
