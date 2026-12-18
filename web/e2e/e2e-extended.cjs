@@ -79,6 +79,7 @@ async function rpc(token, fn, args) {
   return { status: r.status, body: await r.json() }
 }
 const modal = (page) => page.getByRole('dialog')
+const imagesLoadedOrQuiet = (page) => page.waitForTimeout(800)
 async function addPerson(page, { last, first, unitLabel, unitField = /^Classe \*/, kind }) {
   await page.getByRole('button', { name: 'Nouveau' }).click()
   const d = modal(page)
@@ -437,7 +438,7 @@ const kinshasaNow = (offsetMin = 0) => sql(`select to_char((now() at time zone '
   assert(await satBox.getAttribute('aria-checked') === 'false', 'samedi coché par défaut')
   await satBox.click()
   await page.getByText('Le samedi est un jour de cours / travail').waitFor()
-  await page.getByRole('button', { name: 'Enregistrer' }).click()
+  await page.getByRole('button', { name: 'Enregistrer', exact: true }).click()
   await page.getByText('Paramètres enregistrés.').waitFor()
   assert(sql(`select working_days::text from organizations where id='${orgId}'`) === '{1,2,3,4,5,6}', 'samedi non enregistré')
   await page.goto(BASE + '/reports?vue=mensuelle')
@@ -769,6 +770,74 @@ const kinshasaNow = (offsetMin = 0) => sql(`select to_char((now() at time zone '
   assert(sql(`select subscription_status from organizations where id='${orgId}'`) === 'past_due', 'statut non passé en retard')
   sql(`update organizations set paid_until = '${until3}', subscription_status = 'active' where id='${orgId}'`)
   ok('abonnement 30 $/mois payé directement : paiement Mobile Money de 3 mois, annulation d\'une saisie, reçus et instructions côté client, rappel et expiration')
+
+  // =====================================================================
+  // Cartes : coordonnées modifiables depuis la carte, informations imprimées au choix
+  // =====================================================================
+  const ruthId = sql(`select id from people where org_id='${orgId}' and last_name='Kasongo'`)
+  await page.goto(BASE + '/cards?person=' + ruthId)
+  await page.getByRole('button', { name: 'Modifier les coordonnées' }).click()
+  let cm = modal(page)
+  await cm.getByLabel('Date de naissance').fill('2015-03-14')
+  await cm.getByLabel(/^Parent \/ tuteur/).fill('Maman Kasongo')
+  await cm.getByLabel('WhatsApp du parent').fill('+243 970 000 222')
+  await cm.getByRole('button', { name: 'Enregistrer' }).click()
+  await cm.waitFor({ state: 'detached' })
+  const det = page.getByTestId('card-details')
+  await det.getByText('Né(e) le 14/03/2015').waitFor()
+  await det.getByText('Parent : Maman Kasongo · +243 970 000 222').waitFor()
+  assert(await det.getByText('Domicile').count() === 0, 'domicile affiché sans être choisi')
+  await page.getByLabel('Domicile (ville, province)').check()
+  await det.getByText('Domicile : Mbuji-Mayi, Kasaï-Oriental').waitFor()
+  assert(sql(`select array_to_string(card_fields, ',') from organizations where id='${orgId}'`) === 'birth_date,parent,home', 'choix des informations non enregistré')
+  ok('cartes : coordonnées de l\'élève modifiées depuis sa carte (naissance, parent), domicile ajouté aux informations imprimées')
+
+  // =====================================================================
+  // Année scolaire : date de fin, expiration des cartes, nouvelle année
+  // =====================================================================
+  const oldYear = sql(`select academic_year from organizations where id='${orgId}'`)
+  const endDate = sql(`select (current_date + 120)::text`)
+  await page.goto(BASE + '/settings')
+  await page.getByLabel("Fin de l'année (expiration des cartes)").fill(endDate)
+  await page.getByRole('button', { name: 'Enregistrer la date' }).click()
+  await page.getByText("Fin de l'année fixée au").waitFor()
+  assert(sql(`select academic_year_end::text from organizations where id='${orgId}'`) === endDate, 'date de fin non enregistrée')
+  await page.goto(BASE + '/cards?person=' + ruthId)
+  await page.getByTestId('card-valid-until').waitFor()
+  // L'année se termine : cartes expirées, pointage refusé, bandeau
+  sql(`update organizations set academic_year_end = current_date - 1 where id='${orgId}'`)
+  const oldTok = sql(`select qr_token from people where id='${ruthId}'`)
+  const admTok = adminTok
+  r = await rpc(admTok, 'record_scan', { p_org: orgId, p_value: 'SP1:' + oldTok, p_method: 'qr' })
+  assert(r.body.result === 'expired' && /terminée le/.test(r.body.message), 'carte non expirée après la fin d\'année : ' + JSON.stringify(r.body))
+  await page.goto(BASE + '/settings')
+  await page.getByTestId('year-banner').getByText(`Année ${oldYear} terminée`).waitFor()
+  await page.getByTestId('year-status').getByText('les cartes ont expiré').waitFor()
+  // Nouvelle année : compte conservé, nouvelles cartes
+  const next = `${Number(oldYear.slice(5))}-${Number(oldYear.slice(5)) + 1}`
+  await page.getByRole('button', { name: `Démarrer l'année ${next}` }).click()
+  const ym = modal(page)
+  assert(await ym.getByLabel('Nouvelle année', { exact: true }).inputValue() === next, 'année suivante non proposée')
+  assert(!(await ym.getByRole('button', { name: `Démarrer l'année ${next}` }).isEnabled()), 'confirmation non exigée')
+  await ym.getByText('Je confirme').click()
+  await ym.getByRole('button', { name: `Démarrer l'année ${next}` }).click()
+  await ym.waitFor({ state: 'detached' })
+  await page.getByText(`Année ${next} démarrée`).waitFor()
+  await page.getByTestId('year-banner').waitFor({ state: 'detached' })
+  const nPeople = sql(`select count(*) from people where org_id='${orgId}'`)
+  assert(sql(`select academic_year || '|' || (academic_year_end > current_date) from organizations where id='${orgId}'`) === `${next}|true`, 'nouvelle année non enregistrée')
+  assert(sql(`select (details->>'cards') from audit_logs where org_id='${orgId}' and action='new_academic_year'`) === nPeople, 'toutes les cartes ne sont pas renouvelées')
+  r = await rpc(admTok, 'record_scan', { p_org: orgId, p_value: 'SP1:' + oldTok, p_method: 'qr' })
+  assert(r.body.result === 'expired_card' && r.body.message.includes(oldYear), 'ancienne carte acceptée : ' + JSON.stringify(r.body))
+  const newTok = sql(`select qr_token from people where id='${ruthId}'`)
+  r = await rpc(admTok, 'record_scan', { p_org: orgId, p_value: 'SP1:' + newTok, p_method: 'qr' })
+  assert(!['expired', 'expired_card', 'unknown'].includes(r.body.result), 'nouvelle carte refusée : ' + JSON.stringify(r.body))
+  await page.getByRole('link', { name: 'Imprimer les nouvelles cartes' }).click()
+  await page.waitForURL('**/cards')
+  await page.getByTestId('card-valid-until').first().waitFor()
+  await imagesLoadedOrQuiet(page)
+  await page.screenshot({ path: path.join(SHOTS, '19-nouvelle-annee-cartes.png'), fullPage: true })
+  ok(`année scolaire : fin fixée par l'école, cartes expirées et pointage refusé après la date, nouvelle année ${next} (${nPeople} nouvelles cartes, compte et élèves conservés), ancienne carte refusée, nouvelle acceptée`)
 
   // =====================================================================
   // 13. Université : facultés, départements, promotions, cours, présence au cours

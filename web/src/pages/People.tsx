@@ -157,7 +157,7 @@ export function PeoplePage() {
   )
 }
 
-function PersonForm({ person, people, units, defaultUnit, onClose, onSaved }: {
+export function PersonForm({ person, people, units, defaultUnit, onClose, onSaved }: {
   person: Person | null; people: Person[]; units: ReturnType<typeof useUnits>['units']; defaultUnit: string; onClose: () => void; onSaved: () => void
 }) {
   const { org } = useOrg()

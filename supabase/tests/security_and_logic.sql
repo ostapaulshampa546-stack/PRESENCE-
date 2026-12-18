@@ -429,6 +429,52 @@ select pg_temp.check((select status = 'present' and late_minutes = 0 and check_i
 select pg_temp.check((public.record_scan((select v from ids where k = 'org1'), 'carte-inconnue', 'badge', 'test', now() - interval '5 minutes', '33333333-3333-4333-8333-333333333333')) ->> 'result' = 'unknown'
   and (public.record_scan((select v from ids where k = 'org1'), 'carte-inconnue', 'badge', 'test', now() - interval '5 minutes', '33333333-3333-4333-8333-333333333333')) ->> 'result' = 'already_synced',
   'hors-ligne : carte inconnue refusée une seule fois');
+
+do $$ begin
+  update public.organizations set card_fields = '{birth_date,mot_de_passe}' where id = (select v from ids where k = 'org1');
+  raise exception 'ÉCHEC : information de carte inconnue acceptée';
+exception when check_violation then raise notice 'OK : cartes : seules les informations prévues peuvent être imprimées';
+end $$;
+-- ---------------- Année scolaire : expiration des cartes et nouvelle année
+create temp table oldcard as select qr_token as t, (select count(*) from public.audit_logs where entity = 'people') as audits from public.people where id = (select v from ids where k = 'p_kabila');
+update public.organizations set academic_year = '2026-2027', academic_year_end = current_date - 1 where id = (select v from ids where k = 'org1');
+select pg_temp.check((public.record_scan((select v from ids where k = 'org1'), (select t from oldcard), 'qr')) ->> 'result' = 'expired'
+  and (public.record_scan((select v from ids where k = 'org1'), (select matricule from public.people where id = (select v from ids where k = 'p_kabila')), 'matricule')) ->> 'result' = 'expired',
+  'année scolaire : après la date de fin, cartes et matricules refusés (carte expirée)');
+select pg_temp.check((public.record_scan((select v from ids where k = 'org1'), (select t from oldcard), 'qr')) ->> 'message' like 'Année 2026-2027 terminée le %',
+  'année scolaire : message indiquant l''année et la date de fin');
+select pg_temp.as_user('00000000-0000-0000-0000-0000000000c1');
+do $$ begin
+  perform public.start_new_academic_year((select v from ids where k = 'org1'), '2027-2028', current_date + 300);
+  raise exception 'ÉCHEC : un enseignant démarre la nouvelle année';
+exception when insufficient_privilege then raise notice 'OK : année scolaire : seul l''administrateur ou le directeur démarre la nouvelle année';
+end $$;
+select pg_temp.as_user('00000000-0000-0000-0000-0000000000a1');
+do $$ begin
+  perform public.start_new_academic_year((select v from ids where k = 'org1'), '2027-2029', current_date + 300);
+  raise exception 'ÉCHEC : année invalide acceptée';
+exception when invalid_parameter_value then raise notice 'OK : année scolaire : format d''année invalide refusé';
+end $$;
+do $$ begin
+  perform public.start_new_academic_year((select v from ids where k = 'org1'), '2027-2028', current_date - 1);
+  raise exception 'ÉCHEC : date de fin passée acceptée';
+exception when invalid_parameter_value then raise notice 'OK : année scolaire : date de fin passée refusée';
+end $$;
+select pg_temp.check((public.start_new_academic_year((select v from ids where k = 'org1'), '2027-2028', current_date + 300) ->> 'cards')::int
+  = (select count(*) from public.people where org_id = (select v from ids where k = 'org1')), 'année scolaire : nouvelle carte pour chaque membre');
+select pg_temp.check((select academic_year = '2027-2028' and academic_year_end = current_date + 300 from public.organizations where id = (select v from ids where k = 'org1'))
+  and (select count(*) from public.people where id = (select v from ids where k = 'p_kabila') and active and matricule is not null) = 1,
+  'année scolaire : compte, membres et matricules conservés, nouvelle période enregistrée');
+select pg_temp.check((select qr_token <> (select t from oldcard) from public.people where id = (select v from ids where k = 'p_kabila')), 'année scolaire : QR de la carte changé');
+select pg_temp.check((public.record_scan((select v from ids where k = 'org1'), (select t from oldcard), 'qr')) ->> 'result' = 'expired_card'
+  and (public.record_scan((select v from ids where k = 'org1'), (select t from oldcard), 'qr')) ->> 'message' like 'Ancienne carte (année 2026-2027)%',
+  'année scolaire : l''ancienne carte est refusée avec un message clair');
+select pg_temp.check((public.record_scan((select v from ids where k = 'org1'), (select qr_token from public.people where id = (select v from ids where k = 'p_kabila')), 'qr')) ->> 'result'
+  not in ('expired', 'expired_card', 'unknown'), 'année scolaire : la nouvelle carte est acceptée');
+select pg_temp.check((select count(*) from public.retired_cards) = 0, 'année scolaire : anciens jetons non lisibles directement');
+select pg_temp.check((select count(*) from public.audit_logs where entity = 'people') = (select audits from oldcard)
+  and (select count(*) from public.audit_logs where action = 'new_academic_year' and org_id = (select v from ids where k = 'org1')) = 1,
+  'année scolaire : une seule ligne de journal pour le changement d''année');
 reset role;
 set local role authenticated;
 

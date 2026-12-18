@@ -8,6 +8,8 @@ import { useAuth } from '../context/AuthContext'
 import { can, ROLE_LABELS, VOCAB, type Role } from '../lib/labels'
 import { Logo } from './Logo'
 import { daysLeft, effectiveStatus, periodEnd } from '../lib/subscription'
+import { daysToYearEnd, yearEnded } from '../lib/academicYear'
+import { fmtDate } from '../lib/format'
 
 type Item = { to: string; label: string; icon: typeof Users; show: (r?: Role) => boolean; mobile?: boolean }
 
@@ -100,6 +102,7 @@ export function Layout() {
         <main className="flex-1 overflow-y-auto p-4 pb-24 sm:p-6 lg:pb-6">
           <OfflineBanner />
           <SubscriptionBanner />
+          <YearEndBanner />
           <div className="mx-auto max-w-7xl"><Outlet /></div>
         </main>
         <nav className="no-print fixed inset-x-0 bottom-0 z-30 flex border-t border-slate-200 bg-white lg:hidden">
@@ -145,4 +148,24 @@ function SubscriptionBanner() {
   else if (status === 'trialing' && left !== null && left <= 7) text = <><b>Fin de l'essai gratuit dans {left} jour{left > 1 ? 's' : ''}.</b> {link}</>
   if (!text) return null
   return <div role="status" data-testid="subscription-banner" className={`no-print mx-auto mb-4 max-w-7xl rounded-xl border px-4 py-2 text-sm ${tone}`}>{text}</div>
+}
+
+/** Fin de l'année scolaire / académique : cartes expirées, nouvelle année à démarrer. */
+function YearEndBanner() {
+  const { org, role } = useAuth()
+  if (!org || !role || !['org_admin', 'director', 'hr_manager', 'teacher', 'professor', 'supervisor'].includes(role)) return null
+  const left = daysToYearEnd(org)
+  const canStart = role === 'org_admin' || role === 'director'
+  const action = canStart ? <NavLink to="/settings" className="font-semibold underline">Démarrer la nouvelle année</NavLink> : <>Prévenez l'administrateur.</>
+  if (yearEnded(org)) return (
+    <div role="status" data-testid="year-banner" className="no-print mx-auto mb-4 max-w-7xl rounded-xl border border-rose-300 bg-rose-50 px-4 py-2 text-sm text-rose-800">
+      <b>Année {org.academic_year ?? ''} terminée le {fmtDate(org.academic_year_end)}.</b> Les cartes ont expiré : les pointages sont refusés. {action}
+    </div>
+  )
+  if (left !== null && left <= 14 && canStart) return (
+    <div role="status" data-testid="year-banner" className="no-print mx-auto mb-4 max-w-7xl rounded-xl border border-sky-300 bg-sky-50 px-4 py-2 text-sm text-sky-800">
+      <b>Fin de l'année {org.academic_year ?? ''} {left === 0 ? "aujourd'hui" : `dans ${left} jour${left > 1 ? 's' : ''}`}</b> ({fmtDate(org.academic_year_end)}) : les cartes expireront ensuite. Préparez la nouvelle année et ses cartes.
+    </div>
+  )
+  return null
 }

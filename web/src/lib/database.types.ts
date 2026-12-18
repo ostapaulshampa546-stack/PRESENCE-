@@ -131,14 +131,14 @@ isOneToOne: false
                   ]
                 },"organizations": {
                   Row: {
-                    "academic_year": string | null,"address": string | null,"city": string | null,"country": string | null,"created_at": string,"created_by": string | null,"default_end_time": string,"default_start_time": string,"email": string | null,"id": string,"late_tolerance_minutes": number,"logo_path": string | null,"member_limit": number,"min_scan_interval_minutes": number,"name": string,"paid_until": string | null,"phone": string | null,"plan": Database["public"]['Enums']["subscription_plan"],"province": string | null,"subscription_status": string,"timezone": string,"trial_ends_at": string | null,"type": Database["public"]['Enums']["org_type"],"working_days": (number)[]
+                    "academic_year": string | null,"academic_year_end": string | null,"address": string | null,"card_fields": (string)[],"city": string | null,"country": string | null,"created_at": string,"created_by": string | null,"default_end_time": string,"default_start_time": string,"email": string | null,"id": string,"late_tolerance_minutes": number,"logo_path": string | null,"member_limit": number,"min_scan_interval_minutes": number,"name": string,"paid_until": string | null,"phone": string | null,"plan": Database["public"]['Enums']["subscription_plan"],"province": string | null,"subscription_status": string,"timezone": string,"trial_ends_at": string | null,"type": Database["public"]['Enums']["org_type"],"working_days": (number)[]
                   }
                   ComputedFields: never
                   Insert: {
-                    "academic_year"?: string | null,"address"?: string | null,"city"?: string | null,"country"?: string | null,"created_at"?: string,"created_by"?: string | null,"default_end_time"?: string,"default_start_time"?: string,"email"?: string | null,"id"?: string,"late_tolerance_minutes"?: number,"logo_path"?: string | null,"member_limit"?: number,"min_scan_interval_minutes"?: number,"name": string,"paid_until"?: string | null,"phone"?: string | null,"plan"?: Database["public"]['Enums']["subscription_plan"],"province"?: string | null,"subscription_status"?: string,"timezone"?: string,"trial_ends_at"?: string | null,"type": Database["public"]['Enums']["org_type"],"working_days"?: (number)[]
+                    "academic_year"?: string | null,"academic_year_end"?: string | null,"address"?: string | null,"card_fields"?: (string)[],"city"?: string | null,"country"?: string | null,"created_at"?: string,"created_by"?: string | null,"default_end_time"?: string,"default_start_time"?: string,"email"?: string | null,"id"?: string,"late_tolerance_minutes"?: number,"logo_path"?: string | null,"member_limit"?: number,"min_scan_interval_minutes"?: number,"name": string,"paid_until"?: string | null,"phone"?: string | null,"plan"?: Database["public"]['Enums']["subscription_plan"],"province"?: string | null,"subscription_status"?: string,"timezone"?: string,"trial_ends_at"?: string | null,"type": Database["public"]['Enums']["org_type"],"working_days"?: (number)[]
                   }
                   Update: {
-                    "academic_year"?: string | null,"address"?: string | null,"city"?: string | null,"country"?: string | null,"created_at"?: string,"created_by"?: string | null,"default_end_time"?: string,"default_start_time"?: string,"email"?: string | null,"id"?: string,"late_tolerance_minutes"?: number,"logo_path"?: string | null,"member_limit"?: number,"min_scan_interval_minutes"?: number,"name"?: string,"paid_until"?: string | null,"phone"?: string | null,"plan"?: Database["public"]['Enums']["subscription_plan"],"province"?: string | null,"subscription_status"?: string,"timezone"?: string,"trial_ends_at"?: string | null,"type"?: Database["public"]['Enums']["org_type"],"working_days"?: (number)[]
+                    "academic_year"?: string | null,"academic_year_end"?: string | null,"address"?: string | null,"card_fields"?: (string)[],"city"?: string | null,"country"?: string | null,"created_at"?: string,"created_by"?: string | null,"default_end_time"?: string,"default_start_time"?: string,"email"?: string | null,"id"?: string,"late_tolerance_minutes"?: number,"logo_path"?: string | null,"member_limit"?: number,"min_scan_interval_minutes"?: number,"name"?: string,"paid_until"?: string | null,"phone"?: string | null,"plan"?: Database["public"]['Enums']["subscription_plan"],"province"?: string | null,"subscription_status"?: string,"timezone"?: string,"trial_ends_at"?: string | null,"type"?: Database["public"]['Enums']["org_type"],"working_days"?: (number)[]
                   }
                   Relationships: [
                     
@@ -216,6 +216,32 @@ isOneToOne: false
                   }
                   Relationships: [
                     
+                  ]
+                },"retired_cards": {
+                  Row: {
+                    "academic_year": string | null,"id": number,"org_id": string,"person_id": string,"qr_token": string,"retired_at": string
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "academic_year"?: string | null,"id"?: never,"org_id": string,"person_id": string,"qr_token": string,"retired_at"?: string
+                  }
+                  Update: {
+                    "academic_year"?: string | null,"id"?: never,"org_id"?: string,"person_id"?: string,"qr_token"?: string,"retired_at"?: string
+                  }
+                  Relationships: [
+                    {
+      foreignKeyName: "retired_cards_org_id_fkey"
+      columns: ["org_id"]
+isOneToOne: false
+      referencedRelation: "organizations"
+      referencedColumns: ["id"]
+    },{
+      foreignKeyName: "retired_cards_person_id_fkey"
+      columns: ["person_id"]
+isOneToOne: false
+      referencedRelation: "people"
+      referencedColumns: ["id"]
+    }
                   ]
                 },"scan_events": {
                   Row: {
@@ -446,6 +472,9 @@ isOneToOne: false
         isOneToOne: true
         isSetofReturn: false
       } },
+"start_new_academic_year":
+{ Args: { "p_end": string,"p_org": string,"p_year": string }; Returns: Json
+                           },
 "storage_org":
 { Args: { "p_name": string }; Returns: string
                            },

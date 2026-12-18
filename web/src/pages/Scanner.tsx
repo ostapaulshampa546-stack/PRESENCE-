@@ -3,7 +3,8 @@ import { Camera, CameraOff, CheckCircle2, AlertTriangle, XCircle, Hash, CreditCa
 import { supabase, errorMessage } from '../lib/supabase'
 import { useOrg } from '../context/AuthContext'
 import { Avatar, Button, Card, PageHeader, useToast } from '../components/ui'
-import { fmtTime } from '../lib/format'
+import { fmtDate, fmtTime } from '../lib/format'
+import { yearEnded } from '../lib/academicYear'
 import { Link } from 'react-router-dom'
 import { decodeReaderInput } from '../lib/reader'
 import { enqueue, isNetworkError, loadQueue, lookupOffline, onQueueChange, refreshRoster, removeQueued, rosterInfo, syncQueue, type QueuedScan, type SyncedScan } from '../lib/offline'
@@ -97,7 +98,10 @@ export function ScannerPage() {
         && scannedAt.getTime() - Date.parse(x.at) < org.min_scan_interval_minutes * 60000)
       const p = person ? { id: person.id, name: person.name, matricule: null, photo_path: null, unit: person.unit } : undefined
       let r: ScanResult
-      if (recent) {
+      if (yearEnded(org)) {
+        // Hors-ligne aussi : après la fin de l'année, les cartes ont expiré
+        r = { ok: false, result: 'expired', person: p, message: `Année ${org.academic_year ?? ''} terminée le ${fmtDate(org.academic_year_end)} : carte expirée.` }
+      } else if (recent) {
         r = { ok: false, result: 'duplicate', person: p, message: `Double pointage refusé : déjà enregistré hors-ligne à ${fmtTime(recent.at, org.timezone)}` }
       } else {
         enqueue(org.id, { id: m === method ? clientId : fallbackId, value: v, method: m, device: device.slice(0, 100) + ' · hors-ligne', at: scannedAt.toISOString(), name: person?.name, personId: person?.id,
@@ -125,7 +129,7 @@ export function ScannerPage() {
     setResult(r)
     setHistory((h) => [{ ...r, at: new Date() }, ...h].slice(0, 10))
     beep(r.ok)
-  }, [org.id, org.min_scan_interval_minutes, org.timezone])
+  }, [org])
 
   const stopCamera = useCallback(async () => {
     const s = scannerRef.current
@@ -253,7 +257,7 @@ export function ScannerPage() {
               <div className="flex items-center gap-4">
                 {result.person ? <Avatar path={result.person.photo_path} name={result.person.name} size={72} /> : <Icon className="h-14 w-14" />}
                 <div className="min-w-0">
-                  <div className="flex items-center gap-2 text-xl font-bold"><Icon className="h-6 w-6 shrink-0" /> {result.result === 'check_in' ? (result.status === 'late' ? 'En retard' : 'Présent(e)') : result.result === 'check_out' ? 'Départ' : result.result === 'return' ? 'Retour' : result.result === 'queued' ? 'Hors-ligne : en attente' : 'Refusé'}</div>
+                  <div className="flex items-center gap-2 text-xl font-bold"><Icon className="h-6 w-6 shrink-0" /> {result.result === 'check_in' ? (result.status === 'late' ? 'En retard' : 'Présent(e)') : result.result === 'check_out' ? 'Départ' : result.result === 'return' ? 'Retour' : result.result === 'queued' ? 'Hors-ligne : en attente' : result.result === 'expired' || result.result === 'expired_card' ? 'Carte expirée' : 'Refusé'}</div>
                   {result.person && <div className="truncate text-lg font-semibold">{result.person.name}</div>}
                   {result.person?.unit && <div className="text-sm">{result.person.unit}{result.person.matricule ? ` · ${result.person.matricule}` : ''}</div>}
                 </div>
@@ -290,7 +294,7 @@ export function ScannerPage() {
                 {history.map((h, i) => (
                   <li key={i} className="flex justify-between gap-2 py-1.5">
                     <span className="truncate">{h.person?.name ?? 'Inconnu'}</span>
-                    <span className={h.result === 'queued' ? 'text-sky-700' : h.ok ? 'text-emerald-600' : 'text-rose-600'}>{h.result === 'check_in' ? 'Arrivée' : h.result === 'check_out' ? 'Départ' : h.result === 'return' ? 'Retour' : h.result === 'queued' ? 'En attente (hors-ligne)' : h.result === 'duplicate' ? 'Doublon' : 'Refusé'} · {fmtTime(h.at.toISOString(), org.timezone)}</span>
+                    <span className={h.result === 'queued' ? 'text-sky-700' : h.ok ? 'text-emerald-600' : 'text-rose-600'}>{h.result === 'check_in' ? 'Arrivée' : h.result === 'check_out' ? 'Départ' : h.result === 'return' ? 'Retour' : h.result === 'queued' ? 'En attente (hors-ligne)' : h.result === 'duplicate' ? 'Doublon' : h.result === 'expired' || h.result === 'expired_card' ? 'Carte expirée' : 'Refusé'} · {fmtTime(h.at.toISOString(), org.timezone)}</span>
                   </li>
                 ))}
               </ul>

@@ -206,7 +206,7 @@ const imagesLoaded = (page) => page.waitForFunction(() => [...document.images].e
   // ---- Paramètres
   await page.goto(BASE + '/settings')
   await page.getByLabel('Tolérance de retard (min)').fill('15')
-  await page.getByRole('button', { name: 'Enregistrer' }).click()
+  await page.getByRole('button', { name: 'Enregistrer', exact: true }).click()
   await page.getByText('Paramètres enregistrés').waitFor()
   if (sql(`select late_tolerance_minutes from organizations where id='${orgId}'`) !== '15') throw new Error('paramètre non sauvegardé')
   await page.getByText("Journal d'activité").waitFor()

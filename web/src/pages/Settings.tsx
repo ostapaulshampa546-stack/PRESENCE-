@@ -8,6 +8,7 @@ import { fmtDateTime } from '../lib/format'
 import { WorkingDaysPicker } from '../components/WorkingDays'
 import { SubscriptionCard } from '../components/SubscriptionCard'
 import { LocationFields } from '../components/LocationFields'
+import { AcademicYearCard } from '../components/AcademicYearCard'
 
 
 const ACTIONS: Record<string, string> = { insert: 'Création', update: 'Modification', delete: 'Suppression', close_day: 'Clôture de journée', generate_matricules: 'Génération de matricules', set_plan: "Changement d'abonnement", subscription_payment: 'Paiement d\'abonnement reçu', subscription_payment_void: 'Paiement d\'abonnement annulé' }
@@ -19,7 +20,7 @@ export function SettingsPage() {
   const toast = useToast()
   const [f, setF] = useState({
     name: org.name, address: org.address ?? '', province: org.province ?? '', city: org.city ?? '', phone: org.phone ?? '', email: org.email ?? '', timezone: org.timezone,
-    academic_year: org.academic_year ?? '', default_start_time: org.default_start_time.slice(0, 5), default_end_time: org.default_end_time.slice(0, 5),
+    default_start_time: org.default_start_time.slice(0, 5), default_end_time: org.default_end_time.slice(0, 5),
     late_tolerance_minutes: String(org.late_tolerance_minutes), min_scan_interval_minutes: String(org.min_scan_interval_minutes),
   })
   const [days, setDays] = useState<number[]>(org.working_days)
@@ -42,12 +43,11 @@ export function SettingsPage() {
     if (!Number.isInteger(tol) || tol < 0 || tol > 240) return setError('Tolérance : entier entre 0 et 240.')
     if (!Number.isInteger(gap) || gap < 0 || gap > 720) return setError('Intervalle anti-doublon : entier entre 0 et 720.')
     if (f.default_end_time <= f.default_start_time) return setError("L'heure de fin doit être après l'heure de début.")
-    if (f.academic_year && !/^\d{4}-\d{4}$/.test(f.academic_year)) return setError('Année scolaire au format 2026-2027.')
     try { new Intl.DateTimeFormat('fr', { timeZone: f.timezone }) } catch { return setError('Fuseau horaire inconnu.') }
     setSaving(true)
     const { error, count } = await supabase.from('organizations').update({
       name: f.name.trim(), address: f.address || null, province: f.province || null, city: f.city.trim() || null, phone: f.phone || null, email: f.email || null, timezone: f.timezone,
-      academic_year: f.academic_year || null, default_start_time: f.default_start_time, default_end_time: f.default_end_time,
+      default_start_time: f.default_start_time, default_end_time: f.default_end_time,
       late_tolerance_minutes: tol, min_scan_interval_minutes: gap, working_days: days,
     }, { count: 'exact' }).eq('id', org.id)
     setSaving(false)
@@ -75,7 +75,7 @@ export function SettingsPage() {
                 <Field label="Téléphone"><input className="input" value={f.phone} onChange={set('phone')} /></Field>
                 <Field label="E-mail"><input type="email" className="input" value={f.email} onChange={set('email')} /></Field>
                 <Field label="Fuseau horaire"><input className="input" value={f.timezone} onChange={set('timezone')} /></Field>
-                {org.type !== 'company' && <Field label="Année scolaire / académique"><input className="input" placeholder="2026-2027" value={f.academic_year} onChange={set('academic_year')} /></Field>}
+                {org.type !== 'company' && <Field label="Année scolaire / académique" hint="Changée par « Démarrer la nouvelle année » (à droite)."><input className="input bg-slate-50" readOnly value={org.academic_year ?? ''} /></Field>}
                 <Field label="Heure d'arrivée par défaut"><input type="time" className="input" value={f.default_start_time} onChange={set('default_start_time')} /></Field>
                 <Field label="Heure de départ par défaut"><input type="time" className="input" value={f.default_end_time} onChange={set('default_end_time')} /></Field>
                 <Field label="Tolérance de retard (min)"><input type="number" min={0} max={240} className="input" value={f.late_tolerance_minutes} onChange={set('late_tolerance_minutes')} /></Field>
@@ -94,6 +94,7 @@ export function SettingsPage() {
           </Card>
         )}
         <div className="space-y-4">
+          <AcademicYearCard />
           <SubscriptionCard orgId={org.id} />
           <Card>
             <h2 className="mb-2 flex items-center gap-2 font-semibold text-navy-900"><ShieldCheck className="h-5 w-5 text-emerald-600" /> Sécurité</h2>
