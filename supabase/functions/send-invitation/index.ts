@@ -25,9 +25,11 @@ Deno.serve(async (req) => {
   if (req.method !== 'POST') return json({ error: 'Méthode non autorisée' }, 405)
 
   const SUPABASE_URL = Deno.env.get('SUPABASE_URL')!
-  const ANON = Deno.env.get('SUPABASE_ANON_KEY')!
-  const SERVICE = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')
-  if (!SERVICE) return json({ error: 'Envoi des e-mails non configuré côté serveur.' }, 503)
+  // Clés historiques (JWT) ou nouvelles clés (sb_publishable_… / sb_secret_…) selon le projet
+  const firstKey = (name: string) => { try { return Object.values(JSON.parse(Deno.env.get(name) ?? '{}'))[0] as string | undefined } catch { return undefined } }
+  const ANON = Deno.env.get('SUPABASE_ANON_KEY') || firstKey('SUPABASE_PUBLISHABLE_KEYS')
+  const SERVICE = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') || firstKey('SUPABASE_SECRET_KEYS')
+  if (!SERVICE || !ANON) return json({ error: 'Envoi des e-mails non configuré côté serveur.' }, 503)
 
   const auth = req.headers.get('Authorization')
   if (!auth?.startsWith('Bearer ')) return json({ error: 'Authentification requise' }, 401)
@@ -52,7 +54,10 @@ Deno.serve(async (req) => {
     return json({ error: "E-mail déjà envoyé il y a moins d'une minute : patientez avant de le renvoyer." }, 429)
   }
 
-  const admin = { apikey: SERVICE, Authorization: `Bearer ${SERVICE}`, 'Content-Type': 'application/json' }
+  // Une clé secrète « sb_secret_… » n'est pas un JWT : elle passe seulement dans l'en-tête apikey
+  const admin: Record<string, string> = SERVICE.startsWith('eyJ')
+    ? { apikey: SERVICE, Authorization: `Bearer ${SERVICE}`, 'Content-Type': 'application/json' }
+    : { apikey: SERVICE, 'Content-Type': 'application/json' }
   const record = (patch: Record<string, unknown>) =>
     fetch(`${SUPABASE_URL}/rest/v1/invitations?id=eq.${id}`, { method: 'PATCH', headers: { ...admin, Prefer: 'return=minimal' }, body: JSON.stringify(patch) })
 
