@@ -85,14 +85,14 @@ isOneToOne: false
                   ]
                 },"invitations": {
                   Row: {
-                    "accepted_at": string | null,"created_at": string,"email": string,"id": string,"invited_by": string | null,"org_id": string,"person_id": string | null,"role": Database["public"]['Enums']["app_role"]
+                    "accepted_at": string | null,"created_at": string,"email": string,"id": string,"invited_by": string | null,"org_id": string,"person_id": string | null,"role": Database["public"]['Enums']["app_role"],"send_count": number,"send_error": string | null,"sent_at": string | null
                   }
                   ComputedFields: never
                   Insert: {
-                    "accepted_at"?: string | null,"created_at"?: string,"email": string,"id"?: string,"invited_by"?: string | null,"org_id": string,"person_id"?: string | null,"role": Database["public"]['Enums']["app_role"]
+                    "accepted_at"?: string | null,"created_at"?: string,"email": string,"id"?: string,"invited_by"?: string | null,"org_id": string,"person_id"?: string | null,"role": Database["public"]['Enums']["app_role"],"send_count"?: number,"send_error"?: string | null,"sent_at"?: string | null
                   }
                   Update: {
-                    "accepted_at"?: string | null,"created_at"?: string,"email"?: string,"id"?: string,"invited_by"?: string | null,"org_id"?: string,"person_id"?: string | null,"role"?: Database["public"]['Enums']["app_role"]
+                    "accepted_at"?: string | null,"created_at"?: string,"email"?: string,"id"?: string,"invited_by"?: string | null,"org_id"?: string,"person_id"?: string | null,"role"?: Database["public"]['Enums']["app_role"],"send_count"?: number,"send_error"?: string | null,"sent_at"?: string | null
                   }
                   Relationships: [
                     {

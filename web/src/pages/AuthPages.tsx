@@ -2,7 +2,8 @@ import { useState, type FormEvent, type ReactNode } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { Eye, EyeOff, Lock, Mail, User } from 'lucide-react'
 import { supabase, errorMessage } from '../lib/supabase'
-import { Alert, Button } from '../components/ui'
+import { useAuth } from '../context/AuthContext'
+import { Alert, Button, Spinner } from '../components/ui'
 import { Logo } from '../components/Logo'
 
 function AuthShell({ title, children }: { title: string; children: ReactNode }) {
@@ -110,8 +111,13 @@ export function SignupPage() {
       password: form.password,
       options: { data: { full_name: form.fullName.trim() }, emailRedirectTo: window.location.origin },
     })
+    if (error) {
+      setLoading(false)
+      return setError(errorMessage(error) + (/existe déjà/.test(errorMessage(error)) ? " Si vous avez été invité par e-mail, utilisez le lien reçu ou « Mot de passe oublié »." : ''))
+    }
+    // Adresse déjà invitée par e-mail : le compte existe sans mot de passe, on enregistre celui choisi ici
+    if (data.session && data.user?.invited_at) await supabase.auth.updateUser({ password: form.password })
     setLoading(false)
-    if (error) return setError(errorMessage(error))
     if (data.session) nav('/')
     else setInfo('Compte créé. Un e-mail de confirmation vous a été envoyé : cliquez sur le lien pour activer votre compte.')
   }
@@ -132,7 +138,7 @@ export function SignupPage() {
           Déjà inscrit ? <Link to="/login" className="font-semibold text-electric-600 hover:underline">Se connecter</Link>
         </p>
         <p className="text-center text-xs text-slate-400">
-          Vous avez été invité par votre établissement ? Inscrivez-vous avec l'adresse e-mail de l'invitation : votre accès sera activé automatiquement.
+          Vous avez été invité par votre établissement ? Cliquez sur le lien de l'e-mail d'invitation, ou inscrivez-vous ici avec la même adresse : votre accès sera activé automatiquement.
         </p>
       </form>
     </AuthShell>
@@ -188,6 +194,59 @@ export function ResetPasswordPage() {
         {error && <Alert>{error}</Alert>}
         <PasswordInput required autoComplete="new-password" placeholder="Nouveau mot de passe" value={password} onChange={(e) => setPassword(e.target.value)} aria-label="Nouveau mot de passe" />
         <Button type="submit" loading={loading} className="w-full">Enregistrer</Button>
+      </form>
+    </AuthShell>
+  )
+}
+
+/** Arrivée depuis l'e-mail d'invitation : la personne est connectée par le lien et choisit son mot de passe. */
+export function AcceptInvitePage() {
+  const { loading, session, refresh } = useAuth()
+  const meta = (session?.user.user_metadata ?? {}) as { invited_org?: string; invited_role?: string; full_name?: string }
+  const [name, setName] = useState(meta.full_name ?? '')
+  const [password, setPassword] = useState('')
+  const [confirm, setConfirm] = useState('')
+  const [error, setError] = useState('')
+  const [saving, setSaving] = useState(false)
+  const nav = useNavigate()
+  // Lien expiré ou déjà utilisé : Supabase renvoie l'erreur dans l'adresse
+  const linkError = new URLSearchParams(window.location.hash.slice(1)).get('error_description')
+
+  if (loading) return <Spinner />
+  if (!session) return (
+    <AuthShell title="Lien d'invitation invalide">
+      <Alert>{linkError ? "Ce lien d'invitation a expiré ou a déjà été utilisé." : "Ce lien d'invitation n'est pas valide."}</Alert>
+      <p className="mt-4 text-sm text-slate-600">Demandez à l'établissement de vous renvoyer l'invitation, ou connectez-vous si vous avez déjà choisi votre mot de passe.</p>
+      <Link to="/login" className="mt-4 block text-center text-sm font-semibold text-electric-600 hover:underline">Se connecter</Link>
+    </AuthShell>
+  )
+
+  async function submit(e: FormEvent) {
+    e.preventDefault()
+    if (name.trim().length < 2) return setError('Indiquez votre nom complet.')
+    if (password.length < 8) return setError('Le mot de passe doit contenir au moins 8 caractères.')
+    if (password !== confirm) return setError('Les deux mots de passe ne correspondent pas.')
+    setSaving(true)
+    const { error } = await supabase.auth.updateUser({ password, data: { full_name: name.trim() } })
+    if (!error) await supabase.from('profiles').update({ full_name: name.trim() }).eq('id', session!.user.id)
+    setSaving(false)
+    if (error) return setError(errorMessage(error))
+    await refresh() // rattache l'invitation (rôle, fiche) puis ouvre l'espace
+    nav('/', { replace: true })
+  }
+
+  return (
+    <AuthShell title="Bienvenue sur SMART PRESENCE">
+      <form onSubmit={submit} className="space-y-4">
+        <p className="text-sm text-slate-600">
+          {meta.invited_org ? <><b>{meta.invited_org}</b> vous a invité{meta.invited_role ? <> en tant que <b>{meta.invited_role}</b></> : null}. </> : null}
+          Choisissez votre mot de passe pour activer votre compte <b>{session.user.email}</b>.
+        </p>
+        {error && <Alert>{error}</Alert>}
+        <input className="input" required autoComplete="name" placeholder="Nom complet" aria-label="Nom complet" value={name} onChange={(e) => setName(e.target.value)} />
+        <PasswordInput required autoComplete="new-password" placeholder="Mot de passe (8 caractères minimum)" aria-label="Mot de passe" value={password} onChange={(e) => setPassword(e.target.value)} />
+        <PasswordInput required autoComplete="new-password" placeholder="Confirmer le mot de passe" aria-label="Confirmer le mot de passe" value={confirm} onChange={(e) => setConfirm(e.target.value)} />
+        <Button type="submit" loading={saving} className="w-full">Activer mon compte</Button>
       </form>
     </AuthShell>
   )

@@ -6,6 +6,12 @@ const key = import.meta.env.VITE_SUPABASE_ANON_KEY as string | undefined
 
 export const supabaseConfigured = Boolean(url && key)
 
+// Lien d'invitation : si Supabase a renvoyé vers l'accueil (adresse de redirection non autorisée),
+// on ouvre quand même la page où la personne choisit son mot de passe.
+if (typeof window !== 'undefined' && /[#&]type=invite\b/.test(window.location.hash) && window.location.pathname !== '/accept-invite') {
+  window.history.replaceState(null, '', '/accept-invite' + window.location.hash)
+}
+
 export const supabase = createClient<Database>(url ?? 'http://localhost', key ?? 'missing', {
   auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: true },
 })

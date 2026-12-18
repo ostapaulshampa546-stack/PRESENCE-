@@ -29,7 +29,7 @@ const ok = (m) => console.log(`✔ ${++step}. ${m}`)
 async function newPage(browser, opts = {}) {
   const ctx = await browser.newContext({ viewport: { width: 1366, height: 860 }, deviceScaleFactor: 1, ...opts })
   const page = await ctx.newPage()
-  page.on('console', (m) => { if (m.type() === 'error') errors.push(`[console] ${m.text()}`) })
+  page.on('console', (m) => { if (m.type() === 'error') errors.push(`[console] ${m.text()} @ ${m.location().url}`) })
   page.on('pageerror', (e) => errors.push(`[pageerror] ${e.message}`))
   return { ctx, page }
 }
@@ -283,4 +283,5 @@ const imagesLoaded = (page) => page.waitForFunction(() => [...document.images].e
   const real = errors.filter((e) => !/Failed to load resource: the server responded with a status of (4\d\d|503)/.test(e))
   console.log(real.length ? '\nERREURS NAVIGATEUR :\n' + real.join('\n') : '\nAucune erreur JavaScript dans le navigateur.')
   console.log('Erreurs HTTP attendues (refus contrôlés) : ' + (errors.length - real.length))
+  if (process.env.SHOW_EXPECTED) console.log(errors.filter((e) => !real.includes(e)).join('\n'))
 })().catch((e) => { console.error('✘ ÉCHEC :', e.message); console.error(errors.join('\n')); process.exit(1) })

@@ -5,7 +5,7 @@ import { Spinner, ToastProvider } from './components/ui'
 import { Layout } from './components/Layout'
 import { supabaseConfigured } from './lib/supabase'
 import { can, type Role } from './lib/labels'
-import { ForgotPasswordPage, LoginPage, ResetPasswordPage, SignupPage } from './pages/AuthPages'
+import { AcceptInvitePage, ForgotPasswordPage, LoginPage, ResetPasswordPage, SignupPage } from './pages/AuthPages'
 import { OnboardingPage } from './pages/Onboarding'
 import { DashboardPage } from './pages/Dashboard'
 import { PeoplePage } from './pages/People'
@@ -58,6 +58,7 @@ function Routing() {
       <Route path="/signup" element={<PublicOnly><SignupPage /></PublicOnly>} />
       <Route path="/forgot-password" element={<PublicOnly><ForgotPasswordPage /></PublicOnly>} />
       <Route path="/suivi/:token" element={<ParentFollowPage />} />
+      <Route path="/accept-invite" element={<AcceptInvitePage />} />
       <Route path="/reset-password" element={<ResetPasswordPage />} />
       <Route path="/onboarding" element={loading ? <Spinner /> : session ? <OnboardingPage /> : <Navigate to="/login" replace />} />
       <Route element={<Protected><Layout /></Protected>}>

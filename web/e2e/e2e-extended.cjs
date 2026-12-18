@@ -536,6 +536,71 @@ const kinshasaNow = (offsetMin = 0) => sql(`select to_char((now() at time zone '
   ok('suivi parent : WhatsApp du parent validé, lien envoyé (numéro +243 normalisé), « Prévenir le parent » après scan, page publique sans compte (statut, calendrier, aucun QR exposé), lien invalide refusé, parents des absents prévenus, régénération du lien')
 
   // =====================================================================
+  // Invitations envoyées automatiquement par e-mail (reçues dans Mailpit)
+  const mailTo = async (to) => {
+    for (let k = 0; k < 30; k++) {
+      const list = await (await fetch(`${MAILPIT}/api/v1/search?query=${encodeURIComponent('to:' + to)}`)).json()
+      if (list.messages?.length) return (await fetch(`${MAILPIT}/api/v1/message/${list.messages[0].ID}`)).json()
+      await new Promise((res) => setTimeout(res, 500))
+    }
+    return null
+  }
+  const INVITED = `invite${stamp}@ecole.test`
+  await page.goto(BASE + '/users')
+  await page.getByRole('button', { name: 'Inviter' }).click()
+  await modal(page).locator('input[type=email]').fill(INVITED)
+  await modal(page).locator('select').first().selectOption({ label: 'Surveillant' })
+  await modal(page).getByRole('button', { name: "Inviter et envoyer l'e-mail" }).click()
+  await page.getByText(`Invitation envoyée par e-mail à ${INVITED}.`).waitFor({ timeout: 15000 })
+  await page.getByTestId(`invite-${INVITED}`).getByText(/E-mail envoyé le/).waitFor()
+  // Renvoi immédiat bloqué (anti-abus : 1 envoi par minute)
+  await page.getByTestId(`invite-${INVITED}`).getByRole('button', { name: "Renvoyer l'e-mail" }).click()
+  await page.getByText("E-mail déjà envoyé il y a moins d'une minute").waitFor()
+  const mail = await mailTo(INVITED)
+  assert(mail, "e-mail d'invitation non reçu")
+  assert(mail.Subject === `Invitation à rejoindre ${ORG} sur SMART PRESENCE`, 'sujet inattendu : ' + mail.Subject)
+  assert(mail.HTML.includes('Accepter l') && mail.HTML.includes('surveillant'), "contenu de l'e-mail inattendu")
+  const inviteLink = mail.HTML.match(/href="([^"]+)"/)[1].replace(/&amp;/g, '&')
+  // La personne invitée clique sur le lien, choisit son mot de passe et arrive dans l'établissement
+  const inv = await newPage(browser, { viewport: { width: 390, height: 844 } })
+  await inv.page.goto(inviteLink)
+  await inv.page.waitForURL('**/accept-invite**')
+  await inv.page.getByText(ORG).waitFor()
+  await inv.page.getByLabel('Nom complet').fill('Sylvie Surveillante')
+  await inv.page.getByLabel('Mot de passe', { exact: true }).fill('Invite2026x')
+  await inv.page.getByLabel('Confirmer le mot de passe').fill('Invite2027x')
+  await inv.page.getByRole('button', { name: 'Activer mon compte' }).click()
+  await inv.page.getByText('Les deux mots de passe ne correspondent pas.').waitFor()
+  await inv.page.getByLabel('Confirmer le mot de passe').fill('Invite2026x')
+  await inv.page.getByRole('button', { name: 'Activer mon compte' }).click()
+  await inv.page.waitForURL((u) => !u.pathname.includes('accept-invite'))
+  await inv.page.getByText('Effectif total').waitFor()
+  await inv.page.screenshot({ path: path.join(SHOTS, '17-invitation-acceptee.png') })
+  assert(sql(`select m.role || '|' || p.full_name from memberships m join auth.users u on u.id = m.user_id join profiles p on p.id = u.id where u.email = '${INVITED}' and m.org_id = '${orgId}'`) === 'supervisor|Sylvie Surveillante', 'rôle ou nom non enregistré')
+  assert(sql(`select count(*) from invitations where email = '${INVITED}' and accepted_at is not null`) === '1', 'invitation non marquée acceptée')
+  const invTok = await login(INVITED, 'Invite2026x') // le mot de passe choisi fonctionne
+  // Un surveillant (non gestionnaire) ne peut pas déclencher d'envoi
+  const otherInv = sql(`select id from invitations where org_id = '${orgId}' and accepted_at is null limit 1`) || sql(`select id from invitations where org_id = '${orgId}' limit 1`)
+  const denied = await fetch(`${API}/functions/v1/send-invitation`, { method: 'POST', headers: { apikey: KEY, Authorization: `Bearer ${invTok}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ invitation_id: otherInv, app_url: BASE }) })
+  assert(denied.status === 403, "un non-gestionnaire a pu envoyer une invitation : " + denied.status)
+  await inv.ctx.close()
+  // Le lien ne sert qu'une fois
+  const reuse = await newPage(browser)
+  await reuse.page.goto(inviteLink)
+  await reuse.page.getByRole('heading', { name: "Lien d'invitation invalide" }).waitFor()
+  await reuse.ctx.close()
+  // Adresse ayant déjà un compte : pas d'e-mail, accès ajouté à la prochaine connexion
+  const EXISTING = `existant${stamp}@ecole.test`
+  await fetch(`${API}/auth/v1/signup`, { method: 'POST', headers: { apikey: KEY, 'Content-Type': 'application/json' }, body: JSON.stringify({ email: EXISTING, password: PWD }) })
+  await page.getByRole('button', { name: 'Inviter' }).click()
+  await modal(page).locator('input[type=email]').fill(EXISTING)
+  await modal(page).getByRole('button', { name: "Inviter et envoyer l'e-mail" }).click()
+  await page.getByText(`${EXISTING} a déjà un compte`).waitFor({ timeout: 15000 })
+  const exTok = await login(EXISTING)
+  assert((await rpc(exTok, 'accept_invitations', {})).body === 1, "l'accès du compte existant n'a pas été ajouté")
+  ok("invitations par e-mail : envoi automatique (modèle en français), renvoi limité à 1 par minute, lien → choix du mot de passe → accès direct avec le bon rôle, lien à usage unique, envoi refusé à un non-gestionnaire, compte existant rattaché sans e-mail")
+
+  // =====================================================================
   // 9. Demandes : refus avec motif, justificatif joint et consultable
   // =====================================================================
   await page.goto(BASE + '/requests')

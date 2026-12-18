@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react'
-import { UserPlus, Trash2, Mail } from 'lucide-react'
+import { UserPlus, Trash2, Mail, Send, AlertTriangle } from 'lucide-react'
 import { supabase, errorMessage, type Tables } from '../lib/supabase'
 import { useOrg } from '../context/AuthContext'
 import { Alert, Badge, Button, Card, Field, Modal, PageHeader, Spinner, confirmAction, useToast } from '../components/ui'
 import { ROLE_LABELS, ROLES_BY_ORG, type Role } from '../lib/labels'
-import { fmtDate, fullName } from '../lib/format'
+import { fmtDate, fmtDateTime, fullName } from '../lib/format'
+import { sendInvitation } from '../lib/invitations'
 
 type OrgUser = { user_id: string; role: Role; full_name: string | null; email: string | null; created_at: string }
 
@@ -51,6 +52,14 @@ export function UsersPage() {
     if (error || !count) return toast('error', error ? errorMessage(error) : 'Suppression non autorisée.')
     load()
   }
+  const [resending, setResending] = useState<string | null>(null)
+  async function resend(id: string) {
+    setResending(id)
+    const r = await sendInvitation(id)
+    setResending(null)
+    toast(r.ok ? 'success' : 'error', r.message)
+    load()
+  }
   async function cancelInvite(id: string) {
     const { error } = await supabase.from('invitations').delete().eq('id', id)
     if (error) return toast('error', errorMessage(error))
@@ -59,7 +68,7 @@ export function UsersPage() {
 
   return (
     <div>
-      <PageHeader title="Utilisateurs & rôles" subtitle="Invitez votre équipe : chaque personne crée son compte avec l'e-mail invité et obtient automatiquement son rôle."
+      <PageHeader title="Utilisateurs & rôles" subtitle="Invitez votre équipe : chaque personne reçoit un e-mail, choisit son mot de passe et obtient automatiquement son rôle."
         actions={<Button onClick={() => setOpen(true)}><UserPlus className="h-4 w-4" /> Inviter</Button>} />
       {!users ? <Spinner /> : (
         <Card className="overflow-hidden p-0 sm:p-0">
@@ -89,9 +98,21 @@ export function UsersPage() {
           <h2 className="mb-2 font-semibold text-navy-900">Invitations en attente</h2>
           <ul className="divide-y divide-slate-100 text-sm">
             {invites.map((i) => (
-              <li key={i.id} className="flex items-center justify-between gap-2 py-2">
-                <span className="flex items-center gap-2"><Mail className="h-4 w-4 text-slate-400" />{i.email} <Badge>{ROLE_LABELS[i.role]}</Badge></span>
-                <button onClick={() => cancelInvite(i.id)} className="text-xs text-rose-600 hover:underline">Annuler</button>
+              <li key={i.id} className="flex flex-wrap items-center justify-between gap-2 py-2" data-testid={`invite-${i.email}`}>
+                <div className="min-w-0">
+                  <span className="flex items-center gap-2"><Mail className="h-4 w-4 text-slate-400" />{i.email} <Badge>{ROLE_LABELS[i.role]}</Badge></span>
+                  <div className="mt-0.5 text-xs">
+                    {i.send_error
+                      ? <span className="inline-flex items-center gap-1 text-rose-600"><AlertTriangle className="h-3.5 w-3.5" /> E-mail non envoyé : {i.send_error}</span>
+                      : i.sent_at
+                        ? <span className="text-emerald-700">E-mail envoyé le {fmtDateTime(i.sent_at, org.timezone)}{i.send_count > 1 ? ` (${i.send_count} envois)` : ''}</span>
+                        : <span className="text-slate-500">Pas d'e-mail envoyé : la personne s'inscrit elle-même avec cette adresse, ou a déjà un compte.</span>}
+                  </div>
+                </div>
+                <div className="flex items-center gap-3">
+                  <Button variant="secondary" className="py-1 text-xs" onClick={() => resend(i.id)} loading={resending === i.id}><Send className="h-3.5 w-3.5" /> {i.sent_at || i.send_error ? "Renvoyer l'e-mail" : "Envoyer l'e-mail"}</Button>
+                  <button onClick={() => cancelInvite(i.id)} className="text-xs text-rose-600 hover:underline">Annuler</button>
+                </div>
               </li>
             ))}
           </ul>
@@ -124,10 +145,13 @@ function InviteForm({ onClose, onSaved }: { onClose: () => void; onSaved: () => 
     const email = f.email.trim().toLowerCase()
     if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) return setError('Adresse e-mail invalide.')
     setSaving(true)
-    const { error } = await supabase.from('invitations').insert({ org_id: org.id, email, role: f.role, person_id: f.person_id || null, invited_by: userId })
+    const { data, error } = await supabase.from('invitations').insert({ org_id: org.id, email, role: f.role, person_id: f.person_id || null, invited_by: userId }).select('id').single()
+    if (error) { setSaving(false); return setError(errorMessage(error)) }
+    // Envoi automatique de l'e-mail d'invitation
+    const r = await sendInvitation(data.id)
     setSaving(false)
-    if (error) return setError(errorMessage(error))
-    toast('success', `Invitation enregistrée. Communiquez à ${email} l'adresse de la plateforme : ${window.location.origin}/signup`)
+    if (r.ok) toast('success', r.message)
+    else toast('error', `Invitation enregistrée, mais l'e-mail n'est pas parti : ${r.message} Vous pouvez le renvoyer, ou communiquer à ${email} l'adresse d'inscription : ${window.location.origin}/signup`)
     onSaved()
   }
 
@@ -149,8 +173,8 @@ function InviteForm({ onClose, onSaved }: { onClose: () => void; onSaved: () => 
             {people.map((p) => <option key={p.id} value={p.id}>{fullName(p)}{p.matricule ? ` (${p.matricule})` : ''}</option>)}
           </select>
         </Field>
-        <Alert kind="info">L'utilisateur s'inscrit sur la plateforme avec cette adresse e-mail : son accès est activé automatiquement à la connexion.</Alert>
-        <div className="flex justify-end gap-2"><Button type="button" variant="secondary" onClick={onClose}>Annuler</Button><Button type="submit" loading={saving}>Inviter</Button></div>
+        <Alert kind="info">Un e-mail d'invitation est envoyé automatiquement : la personne clique sur le lien, choisit son mot de passe et accède directement à {org.name}. Si elle a déjà un compte, l'accès est ajouté à sa prochaine connexion.</Alert>
+        <div className="flex justify-end gap-2"><Button type="button" variant="secondary" onClick={onClose}>Annuler</Button><Button type="submit" loading={saving}><Send className="h-4 w-4" /> Inviter et envoyer l'e-mail</Button></div>
       </form>
     </Modal>
   )

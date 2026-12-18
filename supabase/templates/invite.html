@@ -1,0 +1,14 @@
+<!-- Modèle « Invite user » de Supabase Auth (SMART PRESENCE). À copier aussi dans le tableau de bord
+     Supabase du projet hébergé : Authentication → Emails → Invite user. Sujet : Invitation à rejoindre {{ .Data.invited_org }} sur SMART PRESENCE -->
+<div style="font-family:Arial,Helvetica,sans-serif;max-width:520px;margin:0 auto;color:#0b1b3f">
+  <div style="background:#0b1b3f;color:#fff;padding:18px 24px;border-radius:12px 12px 0 0;font-weight:bold;font-size:18px">SMART PRESENCE</div>
+  <div style="border:1px solid #e2e8f0;border-top:0;padding:24px;border-radius:0 0 12px 12px">
+    <p style="font-size:16px">Bonjour,</p>
+    <p style="font-size:16px"><strong>{{ .Data.invited_org }}</strong> vous invite à rejoindre son espace SMART PRESENCE en tant que <strong>{{ .Data.invited_role }}</strong>.</p>
+    <p style="text-align:center;margin:28px 0">
+      <a href="{{ .ConfirmationURL }}" style="background:#2563eb;color:#fff;text-decoration:none;padding:14px 26px;border-radius:10px;font-weight:bold;font-size:16px;display:inline-block">Accepter l'invitation</a>
+    </p>
+    <p style="font-size:14px;color:#475569">Vous choisirez ensuite votre mot de passe. Ce lien est personnel et à usage unique ; s'il a expiré, demandez à l'établissement de vous le renvoyer. Si vous n'attendiez pas cette invitation, ignorez simplement cet e-mail.</p>
+    <p style="font-size:12px;color:#94a3b8">Adresse invitée : {{ .Email }}</p>
+  </div>
+</div>

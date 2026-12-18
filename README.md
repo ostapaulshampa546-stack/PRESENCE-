@@ -25,7 +25,7 @@ tableaux de bord en temps réel, justifications, congés, rapports et assistant 
 | **Rapports** | Période libre : taux par unité, par jour de semaine, absences répétitives, retards fréquents, recommandations automatiques, export. |
 | **Assistant IA** | Analyse automatique locale (sans service externe) + assistant conversationnel (Claude, via une Edge Function) qui répond en français sur les données de l'organisation, avec la RLS appliquée. |
 | **Rôles** | Super administrateur, administrateur d'établissement, directeur, responsable RH, enseignant, professeur, surveillant, employé, étudiant, élève. Permissions appliquées **dans la base** (RLS + fonctions), l'interface ne fait que masquer. |
-| **Utilisateurs** | Invitations par e-mail : la personne s'inscrit avec cette adresse et reçoit automatiquement son rôle (et sa fiche, pour un élève ou un employé). |
+| **Utilisateurs** | Invitations **envoyées automatiquement par e-mail** (modèle en français, Edge Function `send-invitation`) : la personne clique sur le lien, choisit son mot de passe et arrive directement dans l'établissement avec son rôle (et sa fiche, pour un élève ou un employé). Suivi de l'envoi, bouton « Renvoyer » (1 envoi par minute au plus), compte déjà existant rattaché sans e-mail à sa prochaine connexion. |
 | **Espace personnel** | L'élève, l'étudiant ou l'employé voit sa carte, son historique et dépose ses demandes. |
 | **Abonnement** | Offres et limite de membres appliquées par la base. Pointage suspendu si l'abonnement est résilié. Gestion par le super administrateur. |
 | **Sécurité / traçabilité** | Journal d'activité automatique (créations, modifications, suppressions, clôtures), sessions Supabase Auth, validation des formulaires côté client **et** contraintes côté base. |
@@ -42,6 +42,8 @@ web/                      Application React + TypeScript + Tailwind CSS (Vite)
 supabase/
   migrations/             Schéma PostgreSQL, RLS, fonctions métier (pointage, clôture, stats…)
   functions/ai-assistant/ Edge Function de l'assistant IA (Claude)
+  functions/send-invitation/ Edge Function d'envoi des invitations par e-mail (sans dépendance)
+  templates/invite.html   Modèle d'e-mail d'invitation en français
   tests/                  Tests SQL de sécurité et de logique métier
 docs/screenshots/         Captures produites par le test de bout en bout
 ```
@@ -94,9 +96,9 @@ psql "postgresql://postgres:postgres@127.0.0.1:54322/postgres" -v ON_ERROR_STOP=
 # Parcours complet dans un vrai navigateur — 24 étapes (nécessite `supabase start` et `npm run dev`)
 node web/e2e/e2e.cjs
 
-# Parcours étendu — 28 étapes : structure, horaires, édition/archivage/suppression de membres,
+# Parcours étendu — 29 étapes : structure, horaires, édition/archivage/suppression de membres,
 # exports CSV, carte perdue (QR régénéré), badge, 10 scans simultanés, temps réel,
-# correction manuelle, colonnes Présent / Absent, impression, retour après départ, feuille mensuelle, samedi facultatif, lecteur QR externe (USB / sans fil), fiche de présence après scan, suivi parent WhatsApp (page publique, lien révocable), justificatif PDF + refus, mot de passe oublié (e-mail lu
+# correction manuelle, colonnes Présent / Absent, impression, retour après départ, feuille mensuelle, samedi facultatif, lecteur QR externe (USB / sans fil), fiche de présence après scan, suivi parent WhatsApp (page publique, lien révocable), invitations par e-mail (lu dans Mailpit), justificatif PDF + refus, mot de passe oublié (e-mail lu
 # dans Mailpit, http://127.0.0.1:54324), multi-organisation, super admin, université, entreprise
 node web/e2e/e2e-extended.cjs
 
@@ -119,7 +121,7 @@ cd web && npm run build
 ## Limites actuelles (prochaines étapes)
 
 - **Paiement en ligne** des abonnements non intégré : le changement d'offre est fait par le super administrateur.
-- **Envoi des e-mails d'invitation** : l'invitation est enregistrée ; il faut communiquer le lien d'inscription à la personne (pas encore d'e-mail automatique).
+- **E-mails en production** : le serveur d'e-mails intégré de Supabase n'envoie qu'aux membres de l'équipe du projet Supabase, avec une limite très basse (quelques e-mails par heure). Pour inviter de vrais utilisateurs, configurez un SMTP (Brevo, Resend, Mailjet…) dans Supabase → Authentication → Emails → SMTP Settings, et collez le modèle `supabase/templates/invite.html` dans « Invite user » (sujet : `Invitation à rejoindre {{ .Data.invited_org }} sur SMART PRESENCE`).
 - **Double authentification (2FA)** : non activée dans l'interface (Supabase Auth la prend en charge, à brancher).
 - **Export Excel** au format CSV (s'ouvre dans Excel) ; export PDF via l'impression du navigateur.
 - **Assistant IA** : les cas d'erreur ont été testés (clé absente, clé invalide, accès à une autre organisation) ; une réponse complète n'a pas pu être testée ici faute de clé API.
